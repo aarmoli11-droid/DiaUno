@@ -1,11 +1,11 @@
 # DíaUno — Preproducción: estado, cambios y verificaciones
 
-Fecha: 2026-12-05
-Estado: **preproducción remota creada, migrada, probada y publicada como Firebase Preview. Aislamiento respecto de producción verificado en navegador. Sin commit, sin push y sin despliegue a producción.**
+Fecha: 2026-12-05 (actualizado el 2026-12-06)
+Estado: **preproducción remota creada, migrada, probada y publicada como Firebase Preview. El 2026-12-06 se publicó la rama `fix/preproduction-tools-and-auth` y un nuevo Preview; ver §14. Producción sin cambios.**
 
 Proyecto de preproducción: `lschrymrgovuwmvxnnuu` (organización `DiaUno`, `us-east-1`, plan gratuito, PostgreSQL 17).
 Proyecto de producción: `lqxhlsprrgmnosoneggh` — **no se ha modificado**.
-Preview: `https://flutter1-b1fc8--visual-fixes-bpgbztmr.web.app` (canal `visual-fixes`, expira el 2026-12-12).
+Preview: `https://flutter1-b1fc8--visual-fixes-bpgbztmr.web.app` (canal `visual-fixes`, expira el 2026-12-13).
 
 ---
 
@@ -299,3 +299,53 @@ El usuario sintético se eliminó por la API de administración y se comprobó p
 La preproducción remota está creada y verificada de extremo a extremo: esquema y RLS aplicados, limpieza de Storage operativa con Vault y cron, Auth probado sin Google, bundle aislado, Preview publicado y navegador confirmando que **sólo** se usa `lschrymrgovuwmvxnnuu`.
 
 Producción permanece intacta. No se ha hecho commit, push ni despliegue a live. La siguiente decisión es funcional (revisión del Preview y política de evidencias), no técnica.
+
+---
+
+## 14. Entrega del 2026-12-06
+
+### Rama y commits
+
+Rama publicada: `fix/preproduction-tools-and-auth` (push sin `--force`; sin workflows de CI/CD en el repositorio que puedan desplegar a producción).
+
+| Commit | Contenido |
+| --- | --- |
+| `e37d7e8` | Grants y pruebas SQL; migración `20261206000000_external_tools_update.sql` (pendiente de aplicar). |
+| `2c65a4e` | Redirect web de Auth y mensajes de recuperación precisos. |
+| `099ad06` | Formularios adaptables y edición/borrado de herramientas en Flutter. |
+| `1cb9d12` | Edición atómica de tareas y borrado de ocurrencias. |
+| `9238319` | Errores seguros, router y contraste del tema. |
+| `9743764` | Script `diauno.ps1 preview`, documentación y `.gitignore`. |
+| `b055f39` | Pruebas de `ToolUrl`, herramientas y maquetación adaptable. |
+
+### Pruebas locales
+
+| Comprobación | Resultado |
+| --- | --- |
+| `flutter analyze` | Sin incidencias |
+| `flutter test -r compact` | `+157 ~1`, exit 0 (la omitida es `supabase_live_test.dart`, requiere `.env.local`) |
+| `git diff --check` | Sin errores |
+
+### Preview publicado
+
+- URL: `https://flutter1-b1fc8--visual-fixes-bpgbztmr.web.app`
+- Canal: `visual-fixes`, expira el **2026-12-13** (7 días).
+- `index.html`, `flutter_bootstrap.js`, `main.dart.js`, `manifest.json` y `version.json` responden HTTP 200.
+- El `main.dart.js` desplegado contiene `lschrymrgovuwmvxnnuu`, no contiene `lqxhlsprrgmnosoneggh`, `service_role` ni `sb_secret_*`.
+- `/#/auth/welcome`, `/#/auth/login` y `/#/auth/register` renderizan sus textos y campos.
+- Rutas protegidas (`/#/home`, `/#/projects`, `/#/tasks/new`, `/#/settings`) redirigen a `/#/auth/welcome` sin sesión.
+- Sin excepciones, errores de consola ni peticiones fallidas; ninguna petición a producción.
+- `auth/v1/settings` de preprod responde 200 con la clave pública del entorno.
+- Hosting live sigue en su release del 2026-11-25: **producción intacta**.
+
+### Pendiente bloqueante para editar herramientas en preprod
+
+La migración `20261206000000_external_tools_update.sql` **no se ha aplicado** (restricción expresa de no ejecutar migraciones ni `db push`). Preprod está en `20261130000200` y `authenticated` conserva sólo `SELECT`/`INSERT`/`DELETE` sobre `public.external_tools`; `UPDATE` sigue revocado por `20261130000000_least_privilege_hardening.sql`.
+
+Consecuencia: crear y eliminar funcionan con los grants actuales, pero **editar una herramienta fallará en este Preview** hasta aplicar esa migración. El código, las políticas RLS y las pruebas están listos; la edición no se declara operativa en preprod.
+
+### Otros pendientes
+
+- SMTP propio y límites del remitente integrado: siguen afectando registro/recuperación reales.
+- La URL del Preview ya está en `site_url`/`uri_allow_list`; al expirar el canal habrá que revisar la nueva URL.
+- No se han modificado usuarios, contraseñas, RLS, Storage ni Hosting Live.
