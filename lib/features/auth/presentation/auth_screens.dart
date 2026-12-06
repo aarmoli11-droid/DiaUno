@@ -326,6 +326,10 @@ class _ResetPasswordScreenState extends ConsumerState<ResetPasswordScreen> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _error = null;
+      _sent = false;
+    });
     try {
       await ref.read(authActionsProvider.notifier).resetPassword(_email.text);
       setState(() => _sent = true);
@@ -342,8 +346,8 @@ class _ResetPasswordScreenState extends ConsumerState<ResetPasswordScreen> {
       formKey: _formKey,
       error: _error,
       notice: _sent
-          ? 'Enlace enviado. Abre el correo en este dispositivo y pulsa el enlace '
-                'para elegir una contraseña nueva.'
+          ? 'Si el correo está registrado, recibirás un enlace para elegir '
+                'una contraseña nueva.'
           : null,
       loading: ref.watch(authActionsProvider),
       onSubmit: _submit,

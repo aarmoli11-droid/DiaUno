@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 /// Configuración inyectada en tiempo de compilación.
 ///
 /// Ejecutar con:
@@ -26,7 +28,25 @@ class Env {
 
   /// Esquema registrado en AndroidManifest.xml e Info.plist y añadido a
   /// `additional_redirect_urls` en Supabase Auth.
-  static const String authRedirectUrl = 'diauno://auth/recovery';
+  static const String mobileAuthRedirectUrl = 'diauno://auth/recovery';
+
+  /// URL de retorno que se envía a Supabase Auth.
+  ///
+  /// En Web debe ser el origen real del despliegue: un navegador no puede abrir
+  /// el esquema `diauno://`, así que el enlace de recuperación nunca volvería a
+  /// la app. En Android/iOS se conserva el deep link.
+  static String get authRedirectUrl =>
+      authRedirectUrlFor(isWeb: kIsWeb, baseUri: Uri.base);
+
+  /// Resolución del redirect separada de la plataforma para poder probarla.
+  @visibleForTesting
+  static String authRedirectUrlFor({
+    required bool isWeb,
+    required Uri baseUri,
+  }) {
+    if (!isWeb) return mobileAuthRedirectUrl;
+    return baseUri.origin;
+  }
 
   /// Preferimos la clave publicable cuando está disponible; la anon legacy
   /// sigue siendo válida y se mantiene como compatibilidad.

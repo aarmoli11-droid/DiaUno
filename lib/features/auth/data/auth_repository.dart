@@ -4,9 +4,11 @@ import '../../../core/config/env.dart';
 import '../../../core/errors/app_failure.dart';
 
 class AuthRepository {
-  AuthRepository(this._client);
+  AuthRepository(this._client, {String? authRedirectUrl})
+    : _authRedirectUrl = authRedirectUrl ?? Env.authRedirectUrl;
 
   final SupabaseClient _client;
+  final String _authRedirectUrl;
 
   User? get currentUser => _client.auth.currentUser;
   Session? get currentSession => _client.auth.currentSession;
@@ -27,7 +29,7 @@ class AuthRepository {
     } on AppFailure {
       rethrow;
     } on AuthException catch (e) {
-      throw AuthFailure(_friendlyAuthMessage(e.message));
+      throw AuthFailure(_friendlyAuthMessage(e));
     } catch (_) {
       throw const NetworkFailure('No se pudo conectar. Revisa tu conexión.');
     }
@@ -42,12 +44,12 @@ class AuthRepository {
       final response = await _client.auth.signUp(
         email: email.trim(),
         password: password,
-        emailRedirectTo: Env.authRedirectUrl,
+        emailRedirectTo: _authRedirectUrl,
         data: {'display_name': displayName.trim()},
       );
       return response.user;
     } on AuthException catch (e) {
-      throw AuthFailure(_friendlyAuthMessage(e.message));
+      throw AuthFailure(_friendlyAuthMessage(e));
     } catch (_) {
       throw const NetworkFailure(
         'No se pudo crear la cuenta. Revisa tu conexión.',
@@ -67,10 +69,10 @@ class AuthRepository {
     try {
       await _client.auth.resetPasswordForEmail(
         email.trim(),
-        redirectTo: Env.authRedirectUrl,
+        redirectTo: _authRedirectUrl,
       );
     } on AuthException catch (e) {
-      throw AuthFailure(_friendlyAuthMessage(e.message));
+      throw AuthFailure(_friendlyAuthMessage(e));
     } catch (_) {
       throw const NetworkFailure();
     }
@@ -80,7 +82,7 @@ class AuthRepository {
     try {
       await _client.auth.updateUser(UserAttributes(password: newPassword));
     } on AuthException catch (e) {
-      throw AuthFailure(_friendlyAuthMessage(e.message));
+      throw AuthFailure(_friendlyAuthMessage(e));
     }
   }
 
@@ -93,7 +95,22 @@ class AuthRepository {
     return Uri.parse(response.url);
   }
 
-  String _friendlyAuthMessage(String message) {
+  String _friendlyAuthMessage(AuthException error) {
+    // El código es más fiable que el texto: el mismo 429 puede ser un límite
+    // de envío de correos o un límite de solicitudes. Confundirlos hacía que
+    // un fallo de registro pareciera un bloqueo de inicio de sesión.
+    switch (error.code) {
+      case 'over_email_send_rate_limit':
+        return 'No se pudo enviar el correo. Espera unos minutos antes de '
+            'intentarlo de nuevo.';
+      case 'over_request_rate_limit':
+        return 'Demasiadas solicitudes. Espera un momento antes de '
+            'intentarlo de nuevo.';
+      case 'invalid_credentials':
+        return 'Correo o contraseña incorrectos.';
+    }
+
+    final message = error.message;
     final lower = message.toLowerCase();
     if (lower.contains('invalid login') || lower.contains('credentials')) {
       return 'Correo o contraseña incorrectos.';
@@ -108,8 +125,13 @@ class AuthRepository {
     if (lower.contains('email not confirmed')) {
       return 'Confirma tu correo antes de continuar.';
     }
+    if (lower.contains('email rate limit')) {
+      return 'No se pudo enviar el correo. Espera unos minutos antes de '
+          'intentarlo de nuevo.';
+    }
     if (lower.contains('rate limit')) {
-      return 'Demasiados intentos. Espera un momento.';
+      return 'Demasiadas solicitudes. Espera un momento antes de '
+          'intentarlo de nuevo.';
     }
     return message;
   }

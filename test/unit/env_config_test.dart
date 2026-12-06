@@ -1,4 +1,5 @@
 import 'package:diauno/core/config/env.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -35,8 +36,34 @@ void main() {
       );
     });
 
-    test('el callback de auth está registrado con el esquema de la app', () {
-      expect(Env.authRedirectUrl, 'diauno://auth/recovery');
+    test('en móvil el callback conserva el esquema de la app', () {
+      expect(Env.mobileAuthRedirectUrl, 'diauno://auth/recovery');
+      expect(
+        Env.authRedirectUrlFor(
+          isWeb: false,
+          baseUri: Uri.parse('https://flutter1-b1fc8--visual-fixes.web.app'),
+        ),
+        'diauno://auth/recovery',
+      );
+    });
+
+    test('en web el callback usa el origen del despliegue', () {
+      expect(
+        Env.authRedirectUrlFor(
+          isWeb: true,
+          baseUri: Uri.parse(
+            'https://flutter1-b1fc8--visual-fixes-bpgbztmr.web.app/auth/login',
+          ),
+        ),
+        'https://flutter1-b1fc8--visual-fixes-bpgbztmr.web.app',
+      );
+    });
+
+    test('el getter resuelve el redirect de la plataforma actual', () {
+      expect(
+        Env.authRedirectUrl,
+        kIsWeb ? Uri.base.origin : Env.mobileAuthRedirectUrl,
+      );
     });
   });
 }

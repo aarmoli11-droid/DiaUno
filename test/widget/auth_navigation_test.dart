@@ -122,6 +122,9 @@ class FakeAuthRepository extends AuthRepository {
   @override
   Future<void> updatePassword(String newPassword) async {
     updateCalls++;
+    // El SDK real emite `userUpdated` al guardar la contraseña; el router lo
+    // usa para abandonar el estado de recuperación.
+    emit(const AuthState(AuthChangeEvent.userUpdated, null));
   }
 
   Future<void> dispose() => _authController.close();
@@ -423,5 +426,49 @@ void main() {
     h.repo.signedIn = true;
     await tester.pumpAndSettle();
     expect(h.router.state.uri.path, '/auth/new-password');
+  });
+
+  testWidgets(
+    '15. la recuperación no confirma que el correo se haya entregado',
+    (tester) async {
+      final h = await _pumpApp(tester);
+      await tester.tap(find.text('Iniciar sesión'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Olvidé mi contraseña'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byType(TextFormField), 'prueba@diauno.test');
+      await tester.tap(find.text('Continuar'));
+      await tester.pumpAndSettle();
+
+      expect(h.repo.resetCalls, 1);
+      expect(
+        find.text(
+          'Si el correo está registrado, recibirás un enlace para elegir '
+          'una contraseña nueva.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Enlace enviado'), findsNothing);
+    },
+  );
+
+  testWidgets('16. el flujo móvil de recuperación guarda la nueva contraseña', (
+    tester,
+  ) async {
+    final h = await _pumpApp(tester);
+    h.repo.emit(const AuthState(AuthChangeEvent.passwordRecovery, null));
+    await tester.pumpAndSettle();
+    expect(h.router.state.uri.path, '/auth/new-password');
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'clave123456');
+    await tester.enterText(fields.at(1), 'clave123456');
+    await tester.tap(find.text('Continuar'));
+    await tester.pumpAndSettle();
+
+    expect(h.repo.updateCalls, 1);
+    expect(h.repo.signOutCalls, 1);
+    expect(h.router.state.uri.path, '/auth/login');
   });
 }
