@@ -3,15 +3,17 @@
     DiaUno: diagnostico, ejecucion local, compilacion web y despliegue en Firebase Hosting.
 
 .DESCRIPTION
-    Unico punto de entrada para el proyecto. Nunca muestra valores de .env.local y
-    nunca escribe sobre ese archivo. Los defines de Flutter se generan en un JSON
+    Unico punto de entrada para el proyecto. Nunca muestra valores del archivo de
+    entorno y nunca escribe sobre el. Los defines de Flutter se generan en un JSON
     temporal fuera del repositorio y se eliminan al terminar, incluso si falla.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('doctor', 'run', 'build', 'deploy', 'help')]
+    [ValidateSet('doctor', 'run', 'build', 'deploy', 'preview', 'help')]
     [string]$Command = 'help',
+
+    [string]$EnvFile = '',
 
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Rest
@@ -21,9 +23,21 @@ $ErrorActionPreference = 'Continue'
 
 $ProjectRoot = $PSScriptRoot
 $ExpectedFirebaseProject = 'flutter1-b1fc8'
+$ProductionProjectRef = 'lqxhlsprrgmnosoneggh'
+$PreviewChannel = 'visual-fixes'
+$PreviewExpires = '7d'
 $PublicHostingDir = 'build/web'
 $SiteUrl = 'https://flutter1-b1fc8.web.app'
-$EnvFile = Join-Path $ProjectRoot '.env.local'
+$EnvFilePath = if ([string]::IsNullOrWhiteSpace($EnvFile)) {
+    Join-Path $ProjectRoot '.env.local'
+}
+elseif ([System.IO.Path]::IsPathRooted($EnvFile)) {
+    $EnvFile
+}
+else {
+    Join-Path $ProjectRoot $EnvFile
+}
+$EnvBaseName = [System.IO.Path]::GetFileName($EnvFilePath)
 $FirebaseConfig = Join-Path $ProjectRoot 'firebase.json'
 $Firebaserc = Join-Path $ProjectRoot '.firebaserc'
 $IndexHtml = Join-Path $ProjectRoot 'build/web/index.html'
@@ -121,13 +135,13 @@ function Invoke-Native {
 }
 
 function Read-EnvFile {
-    if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) {
-        Fail 'No se encontro .env.local en la raiz del proyecto.'
+    if (-not (Test-Path -LiteralPath $EnvFilePath -PathType Leaf)) {
+        Fail "No se encontro $EnvBaseName en la raiz del proyecto."
     }
 
-    $raw = Get-Content -LiteralPath $EnvFile -Raw -Encoding UTF8
+    $raw = Get-Content -LiteralPath $EnvFilePath -Raw -Encoding UTF8
     if ([string]::IsNullOrWhiteSpace($raw)) {
-        Fail '.env.local esta vacio.'
+        Fail "$EnvBaseName esta vacio."
     }
 
     $values = @{}
@@ -142,7 +156,7 @@ function Read-EnvFile {
             $obj = $raw | ConvertFrom-Json
         }
         catch {
-            Fail ('.env.local parece JSON pero no es valido: ' + $_.Exception.Message)
+            Fail ("$EnvBaseName parece JSON pero no es valido: " + $_.Exception.Message)
         }
         foreach ($property in $obj.PSObject.Properties) {
             $values[$property.Name] = [string]$property.Value
@@ -157,7 +171,7 @@ function Read-EnvFile {
 
             $match = [regex]::Match($text, '^([^=]+)=(.*)$')
             if (-not $match.Success) {
-                Fail 'Hay una linea no valida en .env.local; se espera el formato CLAVE=VALOR.'
+                Fail "Hay una linea no valida en $EnvBaseName; se espera el formato CLAVE=VALOR."
             }
             $key = $match.Groups[1].Value.Trim()
             $value = $match.Groups[2].Value.Trim()
@@ -179,16 +193,54 @@ function Read-EnvFile {
 function Get-JwtRole {
     param([string]$Value)
 
+    $claims = Get-JwtClaims -Value $Value
+    if ($claims -and $null -ne $claims.role) { return [string]$claims.role }
+    return $null
+}
+
+function Get-JwtClaims {
+    param([string]$Value)
+
     if ($Value -notmatch '^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$') { return $null }
     try {
         $payload = $Value.Split('.')[1].Replace('-', '+').Replace('_', '/')
         while (($payload.Length % 4) -ne 0) { $payload += '=' }
-        $json = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payload)) | ConvertFrom-Json
-        return [string]$json.role
+        return ([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($payload)) | ConvertFrom-Json)
     }
     catch {
         return $null
     }
+}
+
+function Get-EnvironmentName {
+    param(
+        [hashtable]$Values,
+        [string]$Path
+    )
+
+    $base = [System.IO.Path]::GetFileName($Path).ToLowerInvariant()
+    $byName = switch ($base) {
+        '.env.local' { 'production' }
+        '.env.preprod.local' { 'preprod' }
+        '.env.supabase-local' { 'local' }
+        default { '' }
+    }
+
+    $declared = if ($Values.ContainsKey('DIAUNO_ENVIRONMENT')) {
+        ([string]$Values['DIAUNO_ENVIRONMENT']).Trim().ToLowerInvariant()
+    }
+    else { '' }
+
+    if ($declared -and $declared -notin @('production', 'preprod', 'local')) {
+        Fail "DIAUNO_ENVIRONMENT debe ser production, preprod o local (valor no mostrado)."
+    }
+    if ($declared -and $byName -and $declared -ne $byName) {
+        Fail "El archivo $base declara el entorno '$declared', pero por nombre corresponde a '$byName'."
+    }
+    if ($declared) { return $declared }
+    if ($byName) { return $byName }
+
+    Fail "No se puede determinar el entorno de $base. Usa .env.local, .env.preprod.local, .env.supabase-local o define DIAUNO_ENVIRONMENT."
 }
 
 function Test-SecretVariable {
@@ -222,7 +274,10 @@ function Get-PublicDefines {
 }
 
 function Assert-RequiredVariables {
-    param([hashtable]$Values)
+    param(
+        [hashtable]$Values,
+        [string]$Environment
+    )
 
     $errors = @()
     $warnings = @()
@@ -231,12 +286,52 @@ function Assert-RequiredVariables {
     $anon = if ($Values.ContainsKey('SUPABASE_ANON_KEY')) { [string]$Values['SUPABASE_ANON_KEY'] } else { '' }
     $publishable = if ($Values.ContainsKey('SUPABASE_PUBLISHABLE_KEY')) { [string]$Values['SUPABASE_PUBLISHABLE_KEY'] } else { '' }
     $projectRef = if ($Values.ContainsKey('SUPABASE_PROJECT_REF')) { [string]$Values['SUPABASE_PROJECT_REF'] } else { '' }
+    $loopbackHosts = @('127.0.0.1', 'localhost', '::1')
 
     if ([string]::IsNullOrWhiteSpace($url)) {
         $errors += 'Falta SUPABASE_URL o esta vacia.'
     }
-    elseif ($url -notmatch '^https://') {
-        $errors += 'SUPABASE_URL debe comenzar con https://.'
+    else {
+        $uri = $null
+        try { $uri = [Uri]$url } catch { $errors += 'SUPABASE_URL no es una URL valida.' }
+        if ($uri -and -not $uri.IsAbsoluteUri) { $errors += 'SUPABASE_URL debe ser absoluta.' }
+
+        if ($uri -and $uri.IsAbsoluteUri) {
+            if ($Environment -eq 'local') {
+                if ($uri.Scheme -ne 'http') {
+                    $errors += 'El entorno local debe usar http:// (solo loopback).'
+                }
+                if ($uri.Host -notin $loopbackHosts) {
+                    $errors += 'El entorno local solo admite 127.0.0.1, localhost o ::1.'
+                }
+            }
+            else {
+                if ($uri.Scheme -ne 'https') {
+                    $errors += 'Los entornos remotos deben usar https://.'
+                }
+                if ($uri.Host -in $loopbackHosts) {
+                    $errors += 'Un entorno remoto no puede apuntar a loopback.'
+                }
+                if ($uri.Host -notmatch '\.supabase\.co$') {
+                    $errors += 'SUPABASE_URL debe apuntar a <ref>.supabase.co.'
+                }
+                elseif ([string]::IsNullOrWhiteSpace($projectRef)) {
+                    $errors += 'Falta SUPABASE_PROJECT_REF; es obligatoria para verificar el proyecto.'
+                }
+                else {
+                    $hostRef = $uri.Host -replace '\.supabase\.co$', ''
+                    if ($hostRef -ne $projectRef) {
+                        $errors += 'SUPABASE_PROJECT_REF no coincide con el host de SUPABASE_URL.'
+                    }
+                }
+                if ($Environment -eq 'production' -and $projectRef -and $projectRef -ne $ProductionProjectRef) {
+                    $errors += "El entorno production debe usar el proyecto $ProductionProjectRef."
+                }
+                if ($Environment -eq 'preprod' -and $projectRef -eq $ProductionProjectRef) {
+                    $errors += 'El entorno preprod no puede usar el proyecto de produccion.'
+                }
+            }
+        }
     }
 
     if ([string]::IsNullOrWhiteSpace($anon) -and [string]::IsNullOrWhiteSpace($publishable)) {
@@ -248,11 +343,35 @@ function Assert-RequiredVariables {
     if ([string]::IsNullOrWhiteSpace($publishable)) {
         $warnings += 'SUPABASE_PUBLISHABLE_KEY no esta definida; se usara la clave anon.'
     }
-    if ([string]::IsNullOrWhiteSpace($projectRef)) {
-        $warnings += 'SUPABASE_PROJECT_REF no esta definida (no es obligatoria para la app).'
+    if ([string]::IsNullOrWhiteSpace($projectRef) -and $Environment -eq 'local') {
+        $warnings += 'SUPABASE_PROJECT_REF no esta definida (opcional en local).'
     }
     if (-not $Values.ContainsKey('ENABLE_GOOGLE_OAUTH')) {
         $warnings += 'ENABLE_GOOGLE_OAUTH no esta definida; la app usa false por defecto.'
+    }
+
+    foreach ($name in @('SUPABASE_ANON_KEY', 'SUPABASE_PUBLISHABLE_KEY')) {
+        $key = if ($Values.ContainsKey($name)) { [string]$Values[$name] } else { '' }
+        if ([string]::IsNullOrWhiteSpace($key)) { continue }
+
+        $claims = Get-JwtClaims -Value $key
+        $isPublishable = $key -match '^sb_publishable_'
+
+        if (-not $claims -and -not $isPublishable) {
+            $errors += "$name no tiene formato de clave publica (JWT anon o sb_publishable_)."
+            continue
+        }
+        if ($claims) {
+            $role = [string]$claims.role
+            if ($role -ne 'anon') {
+                $errors += "$name no es una clave anon (rol no permitido)."
+            }
+            if ($Environment -ne 'local' -and $projectRef -and $claims.PSObject.Properties.Name -contains 'ref') {
+                if ([string]$claims.ref -ne $projectRef) {
+                    $errors += "$name pertenece a otro proyecto Supabase."
+                }
+            }
+        }
     }
 
     # Falla si alguna variable que se va a inyectar parece secreta.
@@ -305,11 +424,14 @@ function Assert-FirebaseProject {
 
 function Assert-GitIgnore {
     $git = Get-ToolPath -Name 'git'
-    $null = & $git -C $ProjectRoot check-ignore -q .env.local 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        Fail '.env.local no esta excluido de Git.'
+    if (-not (Test-Path -LiteralPath $EnvFilePath -PathType Leaf)) {
+        Fail "No existe $EnvBaseName; no se puede verificar su exclusion de Git."
     }
-    Write-Ok '.env.local esta excluido de Git'
+    $null = & $git -C $ProjectRoot check-ignore -q -- $EnvBaseName 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        Fail "$EnvBaseName no esta excluido de Git."
+    }
+    Write-Ok "$EnvBaseName esta excluido de Git"
 }
 
 function Assert-FirebaseAuth {
@@ -374,12 +496,108 @@ function Remove-TempDefineFile {
     }
 }
 
+function Clear-PreviousBuild {
+    $buildDir = Join-Path $ProjectRoot 'build/web'
+    if (Test-Path -LiteralPath $buildDir) {
+        Write-Step 'Eliminando build/web anterior para no reutilizar artefactos.'
+        Remove-Item -LiteralPath $buildDir -Recurse -Force -ErrorAction Stop
+    }
+    if (Test-Path -LiteralPath $buildDir) {
+        Fail 'No se pudo eliminar build/web; se aborta para no publicar un build antiguo.'
+    }
+    $script:BuildStarted = Get-Date
+}
+
+function Assert-BundleMatchesEnv {
+    param(
+        [hashtable]$Values,
+        [string]$Environment
+    )
+
+    $buildDir = Join-Path $ProjectRoot 'build/web'
+    if (-not (Test-Path -LiteralPath $buildDir -PathType Container)) {
+        Fail 'No existe build/web para verificar.'
+    }
+
+    $files = @(Get-ChildItem -LiteralPath $buildDir -Recurse -File |
+        Where-Object { $_.Extension -in @('.js', '.mjs', '.json', '.html') })
+    if ($files.Count -eq 0) {
+        Fail 'build/web no contiene archivos verificables.'
+    }
+
+    $content = ($files | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName) }) -join "`n"
+    $expectedUrl = [string]$Values['SUPABASE_URL']
+    $expectedRef = if ($Values.ContainsKey('SUPABASE_PROJECT_REF')) { [string]$Values['SUPABASE_PROJECT_REF'] } else { '' }
+
+    if (-not $content.Contains($expectedUrl)) {
+        Fail 'El bundle no contiene la SUPABASE_URL configurada; revisa dart-define-from-file.'
+    }
+
+    $remoteRefs = @([regex]::Matches($content, 'https://([a-z0-9-]{10,50})\.supabase\.co') |
+        ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+
+    if ($Environment -eq 'local') {
+        if ($remoteRefs.Count -gt 0) {
+            Fail "Un build local contiene referencias a Supabase remoto: $($remoteRefs -join ', ')."
+        }
+    }
+    else {
+        if ([string]::IsNullOrWhiteSpace($expectedRef)) {
+            Fail 'Falta SUPABASE_PROJECT_REF para verificar el bundle.'
+        }
+        if (-not ($remoteRefs -contains $expectedRef)) {
+            Fail "El bundle no contiene el ref esperado $expectedRef."
+        }
+        $foreign = @($remoteRefs | Where-Object { $_ -ne $expectedRef })
+        if ($foreign.Count -gt 0) {
+            Fail "El bundle contiene otros proyectos Supabase: $($foreign -join ', ')."
+        }
+    }
+
+    $publicKey = if (-not [string]::IsNullOrWhiteSpace([string]$Values['SUPABASE_PUBLISHABLE_KEY'])) {
+        [string]$Values['SUPABASE_PUBLISHABLE_KEY']
+    }
+    else {
+        [string]$Values['SUPABASE_ANON_KEY']
+    }
+    if ([string]::IsNullOrWhiteSpace($publicKey) -or -not $content.Contains($publicKey)) {
+        Fail 'El bundle no contiene la clave publica configurada; podria estar usando otra.'
+    }
+
+    # Ningun valor no publico del archivo de entorno debe terminar en el bundle.
+    $ignored = @('DIAUNO_ENVIRONMENT', 'SUPABASE_PROJECT_REF', 'SUPABASE_URL') + $AppEnvKeys
+    foreach ($key in $Values.Keys) {
+        if ($key -in $ignored) { continue }
+        $value = [string]$Values[$key]
+        if ($value.Length -lt 8) { continue }
+        if ($value -in @('true', 'false', 'production', 'preprod', 'local')) { continue }
+        if ($content.Contains($value)) {
+            Fail "El bundle contiene el valor de la variable sensible '$key'."
+        }
+    }
+    if ($content -match 'sb_secret_') {
+        # La libreria de Supabase incluye el prefijo como constante interna, asi
+        # que solo se comprueban los valores reales del archivo de entorno.
+        Write-Step 'Aviso: el bundle menciona el prefijo sb_secret_ como constante de libreria.'
+    }
+
+    if ($script:BuildStarted -and (Test-Path -LiteralPath $IndexHtml -PathType Leaf)) {
+        $written = (Get-Item -LiteralPath $IndexHtml).LastWriteTime
+        if ($written -lt $script:BuildStarted.AddSeconds(-60)) {
+            Fail 'build/web/index.html es anterior a esta ejecucion; el build no es fresco.'
+        }
+    }
+
+    Write-Ok "Bundle verificado para '$Environment' ($($files.Count) archivos; sin otros proyectos ni secretos)."
+}
+
 function Invoke-FlutterWebBuild {
     param([string]$TempDefinePath)
 
+    Clear-PreviousBuild
     Invoke-Native -Executable $script:Fly -Arguments @(
         'build', 'web', '--release', "--dart-define-from-file=$TempDefinePath"
-    ) -Description 'Compilando Flutter Web (release)' | Out-Null
+    ) -Description 'Compilando Flutter Web (release)' -Capture | Out-Null
 
     if (-not (Test-Path -LiteralPath $IndexHtml -PathType Leaf)) {
         Fail 'No se genero build/web/index.html.'
@@ -399,10 +617,11 @@ function Assert-Ready {
     Assert-ProjectLayout
 
     $values = Read-EnvFile
-    $check = Assert-RequiredVariables -Values $Values
+    $script:Environment = Get-EnvironmentName -Values $values -Path $EnvFilePath
+    $check = Assert-RequiredVariables -Values $values -Environment $script:Environment
     foreach ($warning in $check.Warnings) { Write-WarnMsg $warning }
     foreach ($error in $check.Errors) { Fail $error }
-    Write-Ok "Variables validadas (formato .env.local: $script:EnvFormat; valores no mostrados)."
+    Write-Ok "Entorno '$script:Environment' validado desde $EnvBaseName (valores no mostrados)."
     return $values
 }
 
@@ -432,18 +651,19 @@ function Invoke-Doctor {
     }
 
     Test-Step 'Estructura del proyecto' { Assert-ProjectLayout }
-    Test-Step 'Archivo .env.local' {
+    Test-Step "Archivo $EnvBaseName" {
         $script:DoctorValues = Read-EnvFile
+        $script:DoctorEnvironment = Get-EnvironmentName -Values $script:DoctorValues -Path $EnvFilePath
     }
     Test-Step 'Variables requeridas' {
-        if (-not $script:DoctorValues) { Fail 'No se pudo leer .env.local.' }
-        $check = Assert-RequiredVariables -Values $script:DoctorValues
+        if (-not $script:DoctorValues) { Fail "No se pudo leer $EnvBaseName." }
+        $check = Assert-RequiredVariables -Values $script:DoctorValues -Environment $script:DoctorEnvironment
         foreach ($warning in $check.Warnings) { Write-WarnMsg $warning }
         foreach ($error in $check.Errors) { Fail $error }
-        Write-Host "   Formato detectado: $script:EnvFormat (valores no mostrados)."
+        Write-Host "   Entorno detectado: $script:DoctorEnvironment (valores no mostrados)."
     }
     Test-Step 'Secretos excluidos de Flutter Web' {
-        if (-not $script:DoctorValues) { Fail 'No se pudo leer .env.local.' }
+        if (-not $script:DoctorValues) { Fail "No se pudo leer $EnvBaseName." }
         $excluded = @($script:DoctorValues.Keys | Where-Object {
             $_ -match $SecretNamePattern -and $_ -notin $AppEnvKeys
         })
@@ -451,12 +671,12 @@ function Invoke-Doctor {
             Write-WarnMsg "Variables sensibles detectadas y NO inyectadas: $($excluded -join ', ')."
         }
         else {
-            Write-Host '   No hay variables sensibles adicionales en .env.local.'
+            Write-Host "   No hay variables sensibles adicionales en $EnvBaseName."
         }
     }
     Test-Step 'firebase.json' { Assert-FirebaseConfig }
     Test-Step 'Proyecto Firebase' { Assert-FirebaseProject }
-    Test-Step 'Exclusion Git de .env.local' { Assert-GitIgnore }
+    Test-Step 'Exclusion Git del archivo de entorno' { Assert-GitIgnore }
 
     if ($issues.Count -gt 0) {
         Write-Fail "Diagnostico terminado con $($issues.Count) problema(s)."
@@ -490,9 +710,10 @@ function Invoke-Build {
     $temp = New-TempDefineFile -Values $Values
     try {
         if ($ExtraArguments.Count -gt 0) {
+            Clear-PreviousBuild
             Invoke-Native -Executable $script:Fly -Arguments (@(
                 'build', 'web', '--release', "--dart-define-from-file=$temp"
-            ) + $ExtraArguments) -Description 'Compilando Flutter Web (release)' | Out-Null
+            ) + $ExtraArguments) -Description 'Compilando Flutter Web (release)' -Capture | Out-Null
         }
         else {
             Invoke-FlutterWebBuild -TempDefinePath $temp
@@ -500,6 +721,7 @@ function Invoke-Build {
         if (-not (Test-Path -LiteralPath $IndexHtml -PathType Leaf)) {
             Fail 'No se genero build/web/index.html.'
         }
+        Assert-BundleMatchesEnv -Values $values -Environment $script:Environment
         Write-Ok 'Compilacion web finalizada correctamente.'
     }
     finally {
@@ -509,17 +731,21 @@ function Invoke-Build {
 
 function Invoke-Deploy {
     $values = Assert-Ready -NeedFirebase
+    if ($script:Environment -ne 'production' -or $EnvBaseName -ne '.env.local') {
+        Fail 'deploy solo publica produccion y exige -EnvFile .env.local.'
+    }
     Assert-FirebaseConfig
     Assert-FirebaseProject
     Assert-FirebaseAuth
 
-    $temp = New-TempDefineFile -Values $Values
+    $temp = New-TempDefineFile -Values $values
     try {
         Invoke-FlutterWebBuild -TempDefinePath $temp
 
         if (-not (Test-Path -LiteralPath $IndexHtml -PathType Leaf)) {
             Fail 'No se genero build/web/index.html; no se desplegara.'
         }
+        Assert-BundleMatchesEnv -Values $values -Environment $script:Environment
 
         $output = Invoke-Native -Executable $script:Firebase -Arguments @(
             'deploy', '--only', 'hosting', '--project', $ExpectedFirebaseProject
@@ -536,14 +762,69 @@ function Invoke-Deploy {
     }
 }
 
+function Invoke-Preview {
+    $values = Assert-Ready -NeedFirebase
+    if ($script:Environment -ne 'preprod' -or $EnvBaseName -ne '.env.preprod.local') {
+        Fail 'preview exige -EnvFile .env.preprod.local; nunca publica produccion.'
+    }
+    Assert-FirebaseConfig
+    Assert-FirebaseProject
+    Assert-FirebaseAuth
+
+    $temp = New-TempDefineFile -Values $values
+    try {
+        Invoke-FlutterWebBuild -TempDefinePath $temp
+
+        if (-not (Test-Path -LiteralPath $IndexHtml -PathType Leaf)) {
+            Fail 'No se genero build/web/index.html; no se publicara el canal Preview.'
+        }
+        Assert-BundleMatchesEnv -Values $values -Environment $script:Environment
+
+        $output = Invoke-Native -Executable $script:Firebase -Arguments @(
+            'hosting:channel:deploy', $PreviewChannel,
+            '--project', $ExpectedFirebaseProject,
+            '--expires', $PreviewExpires
+        ) -Description "Publicando canal Preview '$PreviewChannel' (expira en $PreviewExpires)" -Capture
+
+        # Firebase anade un sufijo aleatorio a la URL del canal, por ejemplo
+        # https://proyecto--canal-bpgbztmr.web.app; se toma la URL real del
+        # resultado en lugar de reconstruirla.
+        $deployedUrl = $null
+        $previewPattern = "https://$([regex]::Escape($ExpectedFirebaseProject))--$([regex]::Escape($PreviewChannel))-[a-z0-9]+\.web\.app"
+        $previewMatch = [regex]::Match($output, $previewPattern)
+        if ($previewMatch.Success) {
+            $deployedUrl = $previewMatch.Value
+        }
+        elseif ($output -notmatch 'Channel') {
+            Fail 'Firebase termino sin confirmar el canal Preview.'
+        }
+
+        if ($deployedUrl) {
+            Write-Ok "Canal Preview publicado: $deployedUrl (expira en $PreviewExpires)"
+        }
+        else {
+            Write-Ok "Canal Preview publicado (expira en $PreviewExpires); consulta la URL con: firebase hosting:channel:list --project $ExpectedFirebaseProject"
+        }
+    }
+    finally {
+        Remove-TempDefineFile -Path $temp
+    }
+}
+
 function Show-Help {
-    Write-Host 'Uso: .\diauno.ps1 <comando> [argumentos adicionales]'
+    Write-Host 'Uso: .\diauno.ps1 <comando> [-EnvFile <archivo>] [argumentos adicionales]'
+    Write-Host ''
+    Write-Host 'Archivos de entorno (ignorados por Git):'
+    Write-Host '  .env.local            produccion (por defecto)'
+    Write-Host '  .env.preprod.local    preproduccion remota'
+    Write-Host '  .env.supabase-local   Supabase local en loopback'
     Write-Host ''
     Write-Host 'Comandos:'
     Write-Host '  doctor   Comprueba herramientas, configuracion, variables y seguridad.'
-    Write-Host '  run      Ejecuta Flutter en Chrome con .env.local.'
-    Write-Host '  build    Compila Flutter Web en modo release.'
-    Write-Host '  deploy   Compila y despliega en Firebase Hosting.'
+    Write-Host '  run      Ejecuta Flutter en Chrome con el entorno seleccionado.'
+    Write-Host '  build    Compila Flutter Web en release y verifica el bundle.'
+    Write-Host '  deploy   Compila y despliega produccion (solo .env.local).'
+    Write-Host '  preview  Compila preprod y publica el canal visual-fixes (7d).'
     Write-Host '  help     Muestra esta ayuda.'
 }
 
@@ -556,6 +837,7 @@ try {
         'run' { Invoke-Run -ExtraArguments @($Rest) }
         'build' { Invoke-Build -ExtraArguments @($Rest) }
         'deploy' { Invoke-Deploy }
+        'preview' { Invoke-Preview }
         default { Show-Help }
     }
 }

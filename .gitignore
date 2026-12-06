@@ -21,7 +21,8 @@ migrate_working_dir/
 # The .vscode folder contains launch configuration and tasks you configure in
 # VS Code which you may wish to be included in version control, so this line
 # is commented out by default.
-#.vscode/
+# VS Code: configuración local del auditar, no versionar.
+.vscode/settings.json
 
 # Flutter/Dart/Pub related
 **/doc/api/
@@ -41,6 +42,12 @@ migrate_working_dir/
 
 # Firebase CLI local state (deployment cache)
 .firebase/
+
+# Capturas locales de inspección (no son goldens de CI)
+/capturas/
+
+# Configuración local de DevTools (extensiones habilitadas por máquina)
+devtools_options.yaml
 
 # Symbolication related
 app.*.symbols
