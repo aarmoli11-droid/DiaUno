@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/errors/app_failure.dart';
+import '../domain/tool_url.dart';
 
 class ExternalTool {
   const ExternalTool({
@@ -95,10 +96,18 @@ class ProjectExtrasRepository {
     String category = 'other',
     String iconName = 'link',
   }) async {
+    final nameError = ToolUrl.validateName(name);
+    if (nameError != null) throw ValidationFailure(nameError);
+    final safeUrl = ToolUrl.normalize(url);
+    if (safeUrl == null) {
+      throw const ValidationFailure(
+        'La URL debe empezar con https:// o http://. Ejemplo: https://ejemplo.com',
+      );
+    }
     await _client.from('external_tools').insert({
       'project_id': projectId,
       'name': name.trim(),
-      'url': url.trim(),
+      'url': safeUrl,
       'description': description.trim(),
       'category': category,
       'icon_name': iconName,
@@ -107,8 +116,51 @@ class ProjectExtrasRepository {
     });
   }
 
+  Future<void> updateTool({
+    required String id,
+    required String name,
+    required String url,
+    String description = '',
+    String category = 'other',
+  }) async {
+    final nameError = ToolUrl.validateName(name);
+    if (nameError != null) throw ValidationFailure(nameError);
+    final safeUrl = ToolUrl.normalize(url);
+    if (safeUrl == null) {
+      throw const ValidationFailure(
+        'La URL debe empezar con https:// o http://. Ejemplo: https://ejemplo.com',
+      );
+    }
+    // `select()` convierte un UPDATE filtrado por RLS o sin privilegio de tabla
+    // en un fallo visible en vez de un éxito silencioso con cero filas.
+    final updated = await _client
+        .from('external_tools')
+        .update({
+          'name': name.trim(),
+          'url': safeUrl,
+          'description': description.trim(),
+          'category': category,
+        })
+        .eq('id', id)
+        .select('id');
+    if (updated.isEmpty) {
+      throw const PermissionFailure(
+        'No tienes permiso para editar esta herramienta o ya no existe.',
+      );
+    }
+  }
+
   Future<void> deleteTool(String id) async {
-    await _client.from('external_tools').delete().eq('id', id);
+    final deleted = await _client
+        .from('external_tools')
+        .delete()
+        .eq('id', id)
+        .select('id');
+    if (deleted.isEmpty) {
+      throw const PermissionFailure(
+        'No tienes permiso para eliminar esta herramienta o ya no existe.',
+      );
+    }
   }
 
   Future<List<ActivityItem>> listActivity(String projectId) async {

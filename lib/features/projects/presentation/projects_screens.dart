@@ -10,8 +10,12 @@ import '../../../shared/widgets/async_view.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../tasks/application/tasks_controller.dart';
 import '../../tasks/domain/task.dart';
+import '../../tasks/presentation/task_edit_screen.dart';
 import '../application/projects_controller.dart';
+import '../data/project_extras_repository.dart';
 import '../domain/project.dart';
+import '../domain/tool_url.dart';
+import 'project_form.dart';
 
 String _safeError(Object error) {
   final failure = error is AppFailure ? error : mapPostgrestError(error);
@@ -39,6 +43,75 @@ class ProjectDialogTitle extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Abre el mismo formulario a pantalla completa en móvil y en diálogo en
+/// escritorio. El controlador se crea aquí y se desecha al cerrar, de modo que
+/// los valores sobreviven a la aparición del teclado.
+Future<ProjectFormResult?> _openProjectForm({
+  required BuildContext context,
+  required WidgetRef ref,
+  Project? project,
+  bool canDelete = false,
+}) async {
+  final controller = ProjectFormController(project: project);
+  final userId = ref.read(currentUserProvider)?.id ?? '';
+  final mobile = MediaQuery.sizeOf(context).width < 600;
+  final title = project == null ? 'Nuevo proyecto' : 'Editar proyecto';
+
+  Future<void> save(Project value) async {
+    if (project == null) {
+      await ref.read(projectActionsProvider.notifier).create(value);
+    } else {
+      await ref
+          .read(projectActionsProvider.notifier)
+          .update(value, project.updatedAt);
+    }
+  }
+
+  Future<void> remove() async {
+    await ref.read(projectActionsProvider.notifier).delete(project!.id);
+  }
+
+  if (mobile) {
+    return await Navigator.of(context).push<ProjectFormResult>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (pageContext) => ProjectFormPage(
+          controller: controller,
+          userId: userId,
+          title: title,
+          onSave: save,
+          onDelete: canDelete ? remove : null,
+          onResult: (result) => Navigator.of(pageContext).pop(result),
+        ),
+      ),
+    );
+  }
+  // El propio ProjectForm libera el controlador cuando la ruta se retira:
+  // hacerlo aquí dejaría controladores destruidos durante la animación de cierre.
+  return await showDialog<ProjectFormResult>(
+    context: context,
+    builder: (dialogContext) => AnimatedPadding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.viewInsetsOf(dialogContext).bottom,
+      ),
+      duration: const Duration(milliseconds: 150),
+      child: AlertDialog(
+        title: project == null
+            ? const ProjectDialogTitle(text: 'Nuevo proyecto')
+            : const ProjectDialogTitle(text: 'Editar proyecto'),
+        content: ProjectForm(
+          controller: controller,
+          userId: userId,
+          ownsController: true,
+          onSave: save,
+          onDelete: canDelete ? remove : null,
+          onResult: (result) => Navigator.of(dialogContext).pop(result),
+        ),
+      ),
+    ),
+  );
 }
 
 class ProjectsScreen extends ConsumerStatefulWidget {
@@ -248,109 +321,8 @@ class _ProjectCard extends ConsumerWidget {
 }
 
 Future<void> _showProjectForm(BuildContext context, WidgetRef ref) async {
-  final name = TextEditingController();
-  final description = TextEditingController();
-  final start = TextEditingController();
-  final end = TextEditingController();
-  String color = '#2E6B4E';
-  String? error;
-
-  final result = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (context, setState) => AlertDialog(
-        title: const ProjectDialogTitle(text: 'Nuevo proyecto'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                autofocus: true,
-                decoration: const InputDecoration(labelText: 'Nombre'),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              TextField(
-                controller: description,
-                maxLines: 3,
-                decoration: const InputDecoration(labelText: 'Descripción'),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              TextField(
-                controller: start,
-                keyboardType: TextInputType.datetime,
-                decoration: const InputDecoration(
-                  labelText: 'Inicio (YYYY-MM-DD)',
-                  hintText: '2026-01-01',
-                ),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              TextField(
-                controller: end,
-                keyboardType: TextInputType.datetime,
-                decoration: const InputDecoration(
-                  labelText: 'Fin (YYYY-MM-DD, opcional)',
-                ),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              DropdownButtonFormField<String>(
-                initialValue: color,
-                decoration: const InputDecoration(labelText: 'Color'),
-                items: const [
-                  DropdownMenuItem(value: '#2E6B4E', child: Text('Verde')),
-                  DropdownMenuItem(value: '#5A4A86', child: Text('Morado')),
-                  DropdownMenuItem(value: '#B25A2E', child: Text('Terracota')),
-                  DropdownMenuItem(value: '#2E5A86', child: Text('Azul')),
-                ],
-                onChanged: (v) => setState(() => color = v ?? color),
-              ),
-              if (error != null) ...[
-                const SizedBox(height: AppSpacing.md),
-                Text(error!, style: const TextStyle(color: Colors.red)),
-              ],
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final trimmed = name.text.trim();
-              if (trimmed.isEmpty) {
-                setState(() => error = 'Escribe un nombre.');
-                return;
-              }
-              final now = DateTime.now();
-              final project = Project(
-                id: '',
-                ownerId: '',
-                name: trimmed,
-                description: description.text.trim(),
-                colorHex: color,
-                iconName: 'folder',
-                status: 'active',
-                startDate: Date.tryParse(start.text)?.toDateTime(),
-                endDate: Date.tryParse(end.text)?.toDateTime(),
-                createdAt: now,
-                updatedAt: now,
-              );
-              try {
-                await ref.read(projectActionsProvider.notifier).create(project);
-                if (dialogContext.mounted) Navigator.pop(dialogContext, true);
-              } catch (e) {
-                setState(() => error = _safeError(e));
-              }
-            },
-            child: const Text('Crear'),
-          ),
-        ],
-      ),
-    ),
-  );
-  if (result == true && context.mounted) {
+  final result = await _openProjectForm(context: context, ref: ref);
+  if (result == ProjectFormResult.saved && context.mounted) {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(const SnackBar(content: Text('Proyecto creado.')));
@@ -435,152 +407,21 @@ Future<void> _editProject(
   WidgetRef ref,
   Project project,
 ) async {
-  final p = paletteFor(context);
-  final name = TextEditingController(text: project.name);
-  final description = TextEditingController(text: project.description);
-  String status = project.status;
-  String? error;
-  var deleted = false;
   final canDelete = project.ownerId == ref.read(currentUserProvider)?.id;
-  final ok = await showDialog<bool>(
+  final result = await _openProjectForm(
     context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (context, setState) => AlertDialog(
-        title: const ProjectDialogTitle(text: 'Editar proyecto'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Nombre'),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              TextField(
-                controller: description,
-                maxLines: 3,
-                decoration: const InputDecoration(labelText: 'Descripción'),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              DropdownButtonFormField<String>(
-                initialValue: status,
-                decoration: const InputDecoration(labelText: 'Estado'),
-                items: const [
-                  DropdownMenuItem(value: 'active', child: Text('Activo')),
-                  DropdownMenuItem(value: 'archived', child: Text('Archivado')),
-                ],
-                onChanged: (v) => setState(() => status = v ?? status),
-              ),
-              if (error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: AppSpacing.md),
-                  child: Text(
-                    error!,
-                    style: const TextStyle(color: Colors.red),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          if (canDelete)
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: p.error),
-              onPressed: () async {
-                final confirmed = await _confirmDeleteProject(
-                  dialogContext,
-                  project.name,
-                );
-                if (!confirmed || !dialogContext.mounted) return;
-                try {
-                  await ref
-                      .read(projectActionsProvider.notifier)
-                      .delete(project.id);
-                  deleted = true;
-                  if (dialogContext.mounted) Navigator.pop(dialogContext, true);
-                  if (context.mounted) context.go('/projects');
-                } catch (e) {
-                  if (dialogContext.mounted) {
-                    setState(() => error = _safeError(e));
-                  }
-                }
-              },
-              child: const Text('Eliminar'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              final updated = Project(
-                id: project.id,
-                ownerId: project.ownerId,
-                name: name.text.trim().isEmpty
-                    ? project.name
-                    : name.text.trim(),
-                description: description.text.trim(),
-                colorHex: project.colorHex,
-                iconName: project.iconName,
-                status: status,
-                startDate: project.startDate,
-                endDate: project.endDate,
-                createdAt: project.createdAt,
-                updatedAt: project.updatedAt,
-                myRole: project.myRole,
-              );
-              try {
-                await ref
-                    .read(projectActionsProvider.notifier)
-                    .update(updated, project.updatedAt);
-                if (dialogContext.mounted) Navigator.pop(dialogContext, true);
-              } on ConflictFailure {
-                setState(
-                  () => error =
-                      'Otro dispositivo cambió este proyecto. Se guardó un conflicto para que decidas.',
-                );
-              } catch (e) {
-                setState(() => error = _safeError(e));
-              }
-            },
-            child: const Text('Guardar'),
-          ),
-        ],
-      ),
-    ),
+    ref: ref,
+    project: project,
+    canDelete: canDelete,
   );
-  if (ok == true && !deleted && context.mounted) {
+  if (!context.mounted) return;
+  if (result == ProjectFormResult.deleted) {
+    context.go('/projects');
+    return;
+  }
+  if (result == ProjectFormResult.saved) {
     ref.invalidate(projectDetailProvider(project.id));
   }
-}
-
-Future<bool> _confirmDeleteProject(BuildContext context, String name) async {
-  final p = paletteFor(context);
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: Text('Eliminar “$name”?'),
-      content: Text(
-        'Se borrarán también sus tareas, finanzas, comprobantes y eventos del '
-        'jardín. Esta acción no se puede deshacer.',
-        style: Theme.of(
-          dialogContext,
-        ).textTheme.bodyMedium?.copyWith(color: p.textSecondary),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext, false),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: p.error),
-          onPressed: () => Navigator.pop(dialogContext, true),
-          child: const Text('Eliminar'),
-        ),
-      ],
-    ),
-  );
-  return confirmed ?? false;
 }
 
 class _ProjectTasks extends ConsumerWidget {
@@ -634,7 +475,7 @@ class _ProjectTasks extends ConsumerWidget {
               ),
             ),
             subtitle: Text('${o.dueDate.shortDate} · ${o.status.label}'),
-            trailing: const Icon(Icons.chevron_right, size: 18),
+            trailing: TaskRowActions(occurrence: o),
             onTap: () => context.push('/tasks/${o.id}'),
           );
         },
@@ -717,7 +558,7 @@ Future<void> _invite(
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (context, setState) => AlertDialog(
-        title: const Text('Invitar a un proyecto'),
+        title: const ProjectDialogTitle(text: 'Invitar a un proyecto'),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -760,7 +601,9 @@ Future<void> _invite(
                   padding: const EdgeInsets.only(top: AppSpacing.md),
                   child: Text(
                     error!,
-                    style: const TextStyle(color: Colors.red),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: paletteFor(context).error,
+                    ),
                   ),
                 ),
             ],
@@ -824,20 +667,29 @@ class _ToolsTab extends ConsumerWidget {
               subtitle: Text(
                 tool.description.isEmpty ? tool.url : tool.description,
               ),
-              trailing: IconButton(
-                icon: const Icon(Icons.delete_outline),
-                onPressed: () async {
-                  await ref
-                      .read(projectActionsProvider.notifier)
-                      .deleteTool(project.id, tool.id);
-                },
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Editar herramienta',
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: () =>
+                        _openToolForm(context, ref, project.id, tool: tool),
+                  ),
+                  IconButton(
+                    tooltip: 'Eliminar herramienta',
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () =>
+                        _deleteTool(context, ref, project.id, tool),
+                  ),
+                ],
               ),
               onTap: () => context.push('/search'),
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
           OutlinedButton.icon(
-            onPressed: () => _addTool(context, ref, project.id),
+            onPressed: () => _openToolForm(context, ref, project.id),
             icon: const Icon(Icons.add_link),
             label: const Text('Añadir herramienta'),
           ),
@@ -847,75 +699,371 @@ class _ToolsTab extends ConsumerWidget {
   }
 }
 
-Future<void> _addTool(
+Future<void> _openToolForm(
+  BuildContext context,
+  WidgetRef ref,
+  String projectId, {
+  ExternalTool? tool,
+}) async {
+  // En móvil el diálogo se comprime hasta dejar el contenido sin altura
+  // cuando aparece el teclado. Una ruta completa conserva los campos, el
+  // scroll y las acciones. En escritorio se mantiene el diálogo actual.
+  final mobile = MediaQuery.sizeOf(context).width < 600;
+  bool? saved;
+  if (mobile) {
+    saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => ToolFormPage(projectId: projectId, tool: tool),
+      ),
+    );
+  } else {
+    saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _ToolForm(projectId: projectId, tool: tool),
+    );
+  }
+  if (saved == true && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          tool == null ? 'Herramienta guardada.' : 'Herramienta actualizada.',
+        ),
+      ),
+    );
+  }
+}
+
+/// Confirma y elimina una herramienta. La lista se refresca desde el
+/// controlador; este diálogo sólo identifica el registro antes del borrado.
+Future<void> _deleteTool(
   BuildContext context,
   WidgetRef ref,
   String projectId,
+  ExternalTool tool,
 ) async {
-  final name = TextEditingController();
-  final url = TextEditingController();
-  final description = TextEditingController();
-  String? error;
-  await showDialog(
+  final messenger = ScaffoldMessenger.of(context);
+  final confirmed = await showDialog<bool>(
     context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (context, setState) => AlertDialog(
-        title: const Text('Nueva herramienta'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: name,
-              decoration: const InputDecoration(labelText: 'Nombre'),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            TextField(
-              controller: url,
-              decoration: const InputDecoration(labelText: 'URL'),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            TextField(
-              controller: description,
-              decoration: const InputDecoration(labelText: 'Nota'),
-            ),
-            if (error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.md),
-                child: Text(error!, style: const TextStyle(color: Colors.red)),
-              ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              if (name.text.trim().isEmpty || url.text.trim().isEmpty) {
-                setState(() => error = 'Nombre y URL son obligatorios.');
-                return;
-              }
-              try {
-                await ref
-                    .read(projectActionsProvider.notifier)
-                    .addTool(
-                      projectId: projectId,
-                      name: name.text.trim(),
-                      url: url.text.trim(),
-                      description: description.text.trim(),
-                    );
-                if (dialogContext.mounted) Navigator.pop(dialogContext);
-              } catch (e) {
-                setState(() => error = _safeError(e));
-              }
-            },
-            child: const Text('Guardar'),
-          ),
-        ],
+    builder: (dialogContext) => AlertDialog(
+      title: const ProjectDialogTitle(text: 'Eliminar herramienta'),
+      content: Text(
+        '¿Eliminar «${tool.name}»? Esta acción no se puede deshacer.',
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(dialogContext).colorScheme.error,
+            foregroundColor: Theme.of(dialogContext).colorScheme.onError,
+          ),
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('Eliminar'),
+        ),
+      ],
     ),
   );
+  if (confirmed != true) return;
+  try {
+    await ref
+        .read(projectActionsProvider.notifier)
+        .deleteTool(projectId, tool.id);
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Herramienta eliminada.')),
+    );
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text(_safeError(e))));
+  }
+}
+
+/// Pantalla completa usada en móvil para crear o editar una herramienta.
+class ToolFormPage extends StatelessWidget {
+  const ToolFormPage({required this.projectId, this.tool, super.key});
+
+  final String projectId;
+  final ExternalTool? tool;
+
+  @override
+  Widget build(BuildContext context) =>
+      _ToolForm(projectId: projectId, tool: tool, fullScreen: true);
+}
+
+/// Los controladores viven en el Estado del formulario: sobreviven al teclado,
+/// al cambio de campo y a la ruta, y se liberan cuando la ruta se retira.
+class _ToolForm extends ConsumerStatefulWidget {
+  const _ToolForm({
+    required this.projectId,
+    this.tool,
+    this.fullScreen = false,
+  });
+
+  final String projectId;
+  final ExternalTool? tool;
+  final bool fullScreen;
+
+  @override
+  ConsumerState<_ToolForm> createState() => _ToolFormState();
+}
+
+class _ToolFormState extends ConsumerState<_ToolForm> {
+  late final TextEditingController _name;
+  late final TextEditingController _url;
+  late final TextEditingController _description;
+  late final FocusNode _nameFocus;
+  late final FocusNode _urlFocus;
+  late final FocusNode _descriptionFocus;
+  final _scroll = ScrollController();
+  double _lastBottom = -1;
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _name = TextEditingController(text: widget.tool?.name ?? '');
+    _url = TextEditingController(text: widget.tool?.url ?? '');
+    _description = TextEditingController(text: widget.tool?.description ?? '');
+    _nameFocus = FocusNode();
+    _urlFocus = FocusNode();
+    _descriptionFocus = FocusNode();
+    for (final node in [_nameFocus, _urlFocus, _descriptionFocus]) {
+      node.addListener(_focusedFieldChanged);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!widget.fullScreen) return;
+    final bottom = MediaQuery.viewInsetsOf(context).bottom;
+    if (bottom != _lastBottom) {
+      _lastBottom = bottom;
+      if (bottom > 0) {
+        _ensureVisible(FocusManager.instance.primaryFocus?.context);
+      }
+    }
+  }
+
+  void _focusedFieldChanged() {
+    if (!widget.fullScreen) return;
+    final node = FocusManager.instance.primaryFocus;
+    if (node != null && node.hasFocus) _ensureVisible(node.context);
+  }
+
+  /// Mantiene el campo enfocado por encima del teclado tras cada cambio de
+  /// foco o de tamaño del área visible.
+  void _ensureVisible(BuildContext? context) {
+    if (context == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !context.mounted) return;
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.55,
+        duration: const Duration(milliseconds: 180),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final node in [_nameFocus, _urlFocus, _descriptionFocus]) {
+      node.removeListener(_focusedFieldChanged);
+      node.dispose();
+    }
+    _scroll.dispose();
+    _name.dispose();
+    _url.dispose();
+    _description.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final nameError = ToolUrl.validateName(_name.text);
+    if (nameError != null) {
+      setState(() => _error = nameError);
+      return;
+    }
+    final safeUrl = ToolUrl.normalize(_url.text);
+    if (safeUrl == null) {
+      setState(() => _error = 'Escribe una URL válida: https://ejemplo.com');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final actions = ref.read(projectActionsProvider.notifier);
+      if (widget.tool == null) {
+        await actions.addTool(
+          projectId: widget.projectId,
+          name: _name.text.trim(),
+          url: safeUrl,
+          description: _description.text.trim(),
+        );
+      } else {
+        await actions.updateTool(
+          projectId: widget.projectId,
+          toolId: widget.tool!.id,
+          name: _name.text.trim(),
+          url: safeUrl,
+          description: _description.text.trim(),
+          category: widget.tool!.category,
+        );
+      }
+      if (mounted) {
+        Navigator.pop(context, true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = _safeError(e));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
+    }
+  }
+
+  Widget _fields(BuildContext context) {
+    final errorColor = Theme.of(context).colorScheme.error;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _name,
+          focusNode: _nameFocus,
+          maxLength: ToolUrl.maxNameLength,
+          textInputAction: TextInputAction.next,
+          decoration: const InputDecoration(
+            labelText: 'Nombre',
+            helperText: '',
+          ),
+          onSubmitted: (_) => _urlFocus.requestFocus(),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        TextField(
+          controller: _url,
+          focusNode: _urlFocus,
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.next,
+          decoration: const InputDecoration(
+            labelText: 'URL',
+            hintText: 'https://ejemplo.com',
+          ),
+          onSubmitted: (_) => _descriptionFocus.requestFocus(),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        TextField(
+          controller: _description,
+          focusNode: _descriptionFocus,
+          textInputAction: TextInputAction.done,
+          decoration: const InputDecoration(labelText: 'Nota'),
+          onSubmitted: (_) => _submit(),
+        ),
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.md),
+            child: Text(
+              _error!,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: errorColor),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _saveButton() => FilledButton(
+    onPressed: _saving ? null : _submit,
+    child: _saving
+        ? const SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Text('Guardar'),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.fullScreen) {
+      // Pantalla completa en móvil: el cuerpo se encoge con el teclado
+      // (`resizeToAvoidBottomInset`), el scroll mantiene visible el campo
+      // enfocado y las acciones quedan siempre fuera del área desplazable.
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(
+            widget.tool == null ? 'Nueva herramienta' : 'Editar herramienta',
+          ),
+          leading: IconButton(
+            tooltip: 'Cerrar',
+            icon: const Icon(Icons.close),
+            onPressed: () => Navigator.pop(context, false),
+          ),
+        ),
+        resizeToAvoidBottomInset: true,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: _fields(context),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.sm,
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Cancelar'),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    _saveButton(),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return AnimatedPadding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      duration: const Duration(milliseconds: 150),
+      child: AlertDialog(
+        title: widget.tool == null
+            ? const ProjectDialogTitle(text: 'Nueva herramienta')
+            : const ProjectDialogTitle(text: 'Editar herramienta'),
+        content: SingleChildScrollView(child: _fields(context)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancelar'),
+          ),
+          _saveButton(),
+        ],
+      ),
+    );
+  }
 }
 
 class _ActivityTab extends ConsumerWidget {

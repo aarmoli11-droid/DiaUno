@@ -153,8 +153,30 @@ class ProjectActions extends Notifier<bool> {
     ref.invalidate(projectActivityProvider(projectId));
   }
 
+  Future<void> updateTool({
+    required String projectId,
+    required String toolId,
+    required String name,
+    required String url,
+    String description = '',
+    String category = 'other',
+  }) async {
+    await ref
+        .read(projectExtrasRepositoryProvider)
+        .updateTool(
+          id: toolId,
+          name: name,
+          url: url,
+          description: description,
+          category: category,
+        );
+    ref.invalidate(projectToolsProvider(projectId));
+    ref.invalidate(projectActivityProvider(projectId));
+  }
+
   Future<void> deleteTool(String projectId, String toolId) async {
     await ref.read(projectExtrasRepositoryProvider).deleteTool(toolId);
     ref.invalidate(projectToolsProvider(projectId));
+    ref.invalidate(projectActivityProvider(projectId));
   }
 }
