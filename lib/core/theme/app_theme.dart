@@ -26,6 +26,14 @@ TextTheme _textTheme(Palette p) {
       fontWeight: FontWeight.w700,
       color: p.text,
     ),
+    // Los diálogos Material 3 usan `headlineSmall`. Definirlo aquí evita que
+    // herede el color de la tipografía base (oscura también en tema oscuro).
+    headlineSmall: GoogleFonts.inter(
+      fontSize: 21,
+      height: 1.25,
+      fontWeight: FontWeight.w700,
+      color: p.onSurface,
+    ),
     titleLarge: GoogleFonts.inter(
       fontSize: 18,
       height: 1.35,
@@ -100,11 +108,13 @@ ThemeData _build(Palette p, Brightness brightness) {
     scrim: p.scrim,
   );
 
+  final textTheme = _textTheme(p);
+
   return ThemeData(
     useMaterial3: true,
     colorScheme: colorScheme,
     scaffoldBackgroundColor: p.background,
-    textTheme: _textTheme(p),
+    textTheme: textTheme,
     visualDensity: VisualDensity.adaptivePlatformDensity,
     splashFactory: InkSparkle.splashFactory,
     appBarTheme: AppBarTheme(
@@ -113,7 +123,14 @@ ThemeData _build(Palette p, Brightness brightness) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       centerTitle: false,
-      titleTextStyle: _textTheme(p).titleLarge,
+      titleTextStyle: textTheme.titleLarge,
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: p.surface,
+      surfaceTintColor: Colors.transparent,
+      titleTextStyle: textTheme.headlineSmall?.copyWith(
+        color: colorScheme.onSurface,
+      ),
     ),
     cardTheme: CardThemeData(
       color: p.surface,

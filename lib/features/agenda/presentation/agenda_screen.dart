@@ -11,6 +11,7 @@ import '../../../shared/widgets/async_view.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../tasks/application/tasks_controller.dart';
 import '../../tasks/domain/task.dart';
+import '../../tasks/presentation/task_edit_screen.dart';
 import '../application/agenda_controller.dart';
 import '../data/agenda_repository.dart';
 
@@ -277,6 +278,7 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                                   ),
                             ),
                             subtitle: Text(o.task?.dueTime ?? 'Sin hora'),
+                            trailing: TaskRowActions(occurrence: o),
                             onTap: () => context.push('/tasks/${o.id}'),
                           ),
                         )

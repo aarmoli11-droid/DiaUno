@@ -14,6 +14,7 @@ import '../../features/search/presentation/search_screen.dart';
 import '../../features/settings/presentation/profile_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/shared/presentation/shared_screen.dart';
+import '../../features/tasks/presentation/task_edit_screen.dart';
 import '../../features/tasks/presentation/task_screens.dart';
 import '../../features/time/presentation/time_screen.dart';
 import '../../shared/widgets/app_shell.dart';
@@ -53,10 +54,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         return onNewPassword ? null : '/auth/new-password';
       }
 
-      return authGuardRedirect(
-        location: state.uri.path,
-        loggedIn: loggedIn,
-      );
+      return authGuardRedirect(location: state.uri.path, loggedIn: loggedIn);
     },
     errorBuilder: (context, state) => Scaffold(
       body: Center(
@@ -190,6 +188,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           projectId: state.uri.queryParameters['projectId'],
           dueDate: state.uri.queryParameters['date'],
         ),
+      ),
+      GoRoute(
+        path: '/tasks/:occurrenceId/edit',
+        builder: (context, state) =>
+            TaskEditScreen(occurrenceId: state.pathParameters['occurrenceId']!),
       ),
       GoRoute(
         path: '/tasks/:occurrenceId',
