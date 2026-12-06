@@ -49,3 +49,15 @@ Date _advance(Date date, Recurrence recurrence, int step) {
 /// Próxima fecha tras una ocurrencia ya cumplida.
 Date nextOccurrence(Date completed, Recurrence recurrence, int interval) =>
     _advance(completed, recurrence, interval < 1 ? 1 : interval);
+
+/// True si otra ocurrencia de la misma tarea ya usa esa fecha.
+/// Evita violar el índice único `(task_id, due_date)` al reprogramar.
+bool hasDuplicateDueDate(
+  Iterable<Map<String, dynamic>> rows,
+  String occurrenceId,
+  Date target,
+) {
+  return rows.any(
+    (row) => row['id'] != occurrenceId && row['due_date'] == target.iso,
+  );
+}

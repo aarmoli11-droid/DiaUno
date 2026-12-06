@@ -96,6 +96,97 @@ class TasksRepository {
     await _client.from('tasks').delete().eq('id', id);
   }
 
+  /// Borra una ocurrencia concreta. RLS decide si el usuario puede hacerlo:
+  /// creador en tareas personales, owner/admin en proyectos compartidos.
+  Future<void> deleteOccurrence(String occurrenceId) async {
+    try {
+      // `select()` convierte una DELETE filtrada por RLS en un fallo visible
+      // en vez de un éxito silencioso con cero filas.
+      final deleted = await _client
+          .from('task_occurrences')
+          .delete()
+          .eq('id', occurrenceId)
+          .select('id');
+      if (deleted.isEmpty) {
+        throw const PermissionFailure(
+          'No tienes permiso para borrar esta fecha o ya no existe.',
+        );
+      }
+    } on PostgrestException catch (e) {
+      throw mapPostgrestError(e);
+    }
+  }
+
+  /// Guarda título/descripción y la fecha de una ocurrencia en una sola
+  /// transacción de PostgreSQL. La RPC es SECURITY INVOKER: RLS existente decide
+  /// los permisos y una excepción revierte todos los cambios.
+  Future<void> updateTaskAndOccurrence({
+    required String taskId,
+    required String occurrenceId,
+    required String title,
+    required String description,
+    required Date dueDate,
+  }) async {
+    try {
+      await _client.rpc(
+        'update_task_and_occurrence',
+        params: {
+          'p_task_id': taskId,
+          'p_occurrence_id': occurrenceId,
+          'p_title': title.trim(),
+          'p_description': description.trim(),
+          'p_due_date': dueDate.iso,
+        },
+      );
+    } on PostgrestException catch (e) {
+      if (e.code?.trim().toUpperCase() == '23505') {
+        throw const ConflictFailure(
+          'Esta tarea ya tiene una ocurrencia en esa fecha.',
+        );
+      }
+      throw mapPostgrestError(e);
+    }
+  }
+
+  /// Cambia la fecha de una sola ocurrencia sin tocar la serie ni el historial.
+  ///
+  /// La fecha visible en Tareas/Agenda vive en `task_occurrences.due_date`, no
+  /// en `tasks.start_date`. Antes de escribir se comprueba la unicidad
+  /// `task_id + due_date` para no duplicar ocurrencias de la misma tarea.
+  Future<void> rescheduleOccurrence(String occurrenceId, Date dueDate) async {
+    final rows = await _client
+        .from('task_occurrences')
+        .select('id, task_id, due_date')
+        .eq('id', occurrenceId);
+    if (rows.isEmpty) {
+      throw const NotFoundFailure('Esta ocurrencia ya no existe.');
+    }
+    final row = Map<String, dynamic>.from(rows.first as Map);
+    final taskId = row['task_id'] as String;
+    if (row['due_date'] == dueDate.iso) return;
+
+    final candidates = await _client
+        .from('task_occurrences')
+        .select('id, due_date')
+        .eq('task_id', taskId)
+        .eq('due_date', dueDate.iso);
+    if (hasDuplicateDueDate(candidates, occurrenceId, dueDate)) {
+      throw const ConflictFailure(
+        'Esta tarea ya tiene una ocurrencia en esa fecha.',
+      );
+    }
+    final updatedRows = await _client
+        .from('task_occurrences')
+        .update({'due_date': dueDate.iso})
+        .eq('id', occurrenceId)
+        .select('id');
+    if (updatedRows.isEmpty) {
+      throw const PermissionFailure(
+        'No tienes permiso para reprogramar esta fecha o ya no existe.',
+      );
+    }
+  }
+
   /// Materializa las ocurrencias futuras de una serie recurrente.
   /// Cada una es un registro propio con su historial.
   Future<int> materializeOccurrences(String taskId, Date until) async {

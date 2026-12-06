@@ -76,6 +76,55 @@ class TaskActions extends Notifier<bool> {
     _refreshDerivedViews();
   }
 
+  /// Edita los campos de la tarea conservando fecha, serie y historial.
+  Future<void> updateDetails(
+    TaskItem task, {
+    required String title,
+    required String description,
+  }) async {
+    await update(task.copyWith(title: title, description: description));
+  }
+
+  /// Reprograma únicamente la ocurrencia indicada.
+  Future<void> rescheduleOccurrence(String occurrenceId, Date dueDate) async {
+    await ref
+        .read(tasksRepositoryProvider)
+        .rescheduleOccurrence(occurrenceId, dueDate);
+    ref.invalidate(taskDetailOccurrenceProvider(occurrenceId));
+    _refreshDerivedViews();
+  }
+
+  /// Guarda título/descripción (serie) y fecha (ocurrencia) sin escritura
+  /// parcial: la RPC revierte todo si falla cualquiera de las dos UPDATE.
+  Future<void> updateTaskAndOccurrence({
+    required String taskId,
+    required String occurrenceId,
+    required String title,
+    required String description,
+    required Date dueDate,
+  }) async {
+    await ref
+        .read(tasksRepositoryProvider)
+        .updateTaskAndOccurrence(
+          taskId: taskId,
+          occurrenceId: occurrenceId,
+          title: title,
+          description: description,
+          dueDate: dueDate,
+        );
+    ref.invalidate(taskDetailProvider(taskId));
+    ref.invalidate(taskDetailOccurrenceProvider(occurrenceId));
+    _refreshDerivedViews();
+  }
+
+  /// Borra una ocurrencia sin borrar la tarea ni sus demás fechas.
+  Future<void> deleteOccurrence(String occurrenceId, String taskId) async {
+    await ref.read(tasksRepositoryProvider).deleteOccurrence(occurrenceId);
+    ref.invalidate(taskDetailOccurrenceProvider(occurrenceId));
+    ref.invalidate(taskDetailProvider(taskId));
+    _refreshDerivedViews();
+  }
+
   Future<void> delete(String id) async {
     await ref.read(tasksRepositoryProvider).deleteTask(id);
     _refreshDerivedViews();

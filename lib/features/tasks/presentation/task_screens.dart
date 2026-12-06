@@ -12,6 +12,7 @@ import '../../projects/application/projects_controller.dart';
 import '../../time/application/time_controller.dart';
 import '../application/tasks_controller.dart';
 import '../domain/task.dart';
+import 'task_edit_screen.dart';
 import '../domain/task_rules.dart';
 
 class TaskFormScreen extends ConsumerStatefulWidget {
@@ -332,6 +333,7 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
           appBar: AppBar(
             title: const Text('Detalle de tarea'),
             actions: [
+              TaskRowActions(occurrence: occurrence),
               IconButton(
                 tooltip: 'Iniciar temporizador',
                 icon: const Icon(Icons.play_arrow),

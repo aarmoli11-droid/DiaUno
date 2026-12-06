@@ -129,6 +129,25 @@ class TaskItem {
     return null;
   }
 
+  TaskItem copyWith({String? title, String? description}) => TaskItem(
+    id: id,
+    title: title ?? this.title,
+    description: description ?? this.description,
+    priority: priority,
+    recurrence: recurrence,
+    recurrenceInterval: recurrenceInterval,
+    startDate: startDate,
+    recurrenceEndDate: recurrenceEndDate,
+    dueTime: dueTime,
+    projectId: projectId,
+    assignedTo: assignedTo,
+    createdBy: createdBy,
+    estimatedMinutes: estimatedMinutes,
+    currentOccurrenceId: currentOccurrenceId,
+    occurrenceStatus: occurrenceStatus,
+    occurrenceDueDate: occurrenceDueDate,
+  );
+
   Map<String, dynamic> toInsert(String userId) => {
     'project_id': projectId,
     'created_by': userId,
