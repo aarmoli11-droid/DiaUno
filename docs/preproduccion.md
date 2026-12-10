@@ -1,6 +1,6 @@
 # DíaUno — Preproducción: estado, cambios y verificaciones
 
-Fecha: 2026-12-05 (actualizado el 2026-12-06)
+Fecha: 2026-12-05 (actualizado el 2026-12-06; revisado el 2026-12-09)
 Estado: **preproducción remota creada, migrada, probada y publicada como Firebase Preview. El 2026-12-06 se publicó la rama `fix/preproduction-tools-and-auth` y un nuevo Preview; ver §14. Producción sin cambios.**
 
 Proyecto de preproducción: `lschrymrgovuwmvxnnuu` (organización `DiaUno`, `us-east-1`, plan gratuito, PostgreSQL 17).
@@ -14,7 +14,7 @@ Preview: `https://flutter1-b1fc8--visual-fixes-bpgbztmr.web.app` (canal `visual-
 | Área | Estado |
 | --- | --- |
 | Proyecto Supabase de preproducción | Creado y activo: `lschrymrgovuwmvxnnuu`, aislado de producción |
-| Migraciones | 16/16 aplicadas con `supabase db push --linked`; 19 tablas con RLS |
+| Migraciones | 17/17 aplicadas y verificadas en preprod (incluida `20261206000000_external_tools_update.sql`); 19 tablas con RLS |
 | Endurecimiento de privilegios | Aplicado en preprod; `anon` sin privilegios de tabla en `public` |
 | Limpieza física de Storage | Cola + trigger + worker + Vault + `pg_cron`/`pg_net`; E2E remoto en verde |
 | Auth | registro, login, recuperación y cambio de contraseña probados; Google OAuth desactivado |
@@ -58,7 +58,7 @@ Comando aplicado (desde el workspace temporal):
 supabase --profile <diauno-preprod.yaml> --workdir <preprod-workspace> db push --linked
 ```
 
-Resultado: **16/16 migraciones aplicadas**, exit 0. Verificación posterior en preprod:
+Resultado: **17/17 migraciones aplicadas y alineadas** (incluida `20261206000000_external_tools_update.sql`), exit 0. Verificación posterior en preprod (confirmación registrada previamente; no se reaplicó desde este workspace):
 
 | Comprobación | Resultado |
 | --- | --- |
@@ -249,7 +249,7 @@ El usuario sintético se eliminó por la API de administración y se comprobó p
 
 | Comprobación | Resultado |
 | --- | --- |
-| Migraciones registradas | 16 |
+| Migraciones registradas | 17 |
 | Tablas en `public` | 19 |
 | Tablas con RLS | 19/19 |
 | Buckets | 3 |
@@ -278,7 +278,7 @@ El usuario sintético se eliminó por la API de administración y se comprobó p
 | `service_role` legacy usado como token de la función/Vault | Media | Rotar y actualizar Vault + secreto de función cuando se migre a claves nuevas |
 | ACL de `supabase_admin` permite DML en tablas creadas desde dashboard | Media | Crear tablas sólo por migraciones y auditar DDL manual |
 | `MAINTAIN` para `anon`/`authenticated` en PostgreSQL 17 | Baja | No invocable desde PostgREST |
-| Bug preexistente de `search_repository.dart` y test omitido | Baja | Fuera del alcance de esta entrega |
+| Búsqueda de tareas usaba `tasks.id` en vez de `task_occurrences.id` | Media | Corregido en código (`search_repository.dart`) y cubierto con pruebas unitarias; pendiente validar en Preview/preprod tras publicar |
 | Preview publicado con claves públicas de preprod | Baja | Son claves públicas; las claves secretas no están en el bundle |
 
 ---
@@ -310,7 +310,7 @@ Rama publicada: `fix/preproduction-tools-and-auth` (push sin `--force`; sin work
 
 | Commit | Contenido |
 | --- | --- |
-| `e37d7e8` | Grants y pruebas SQL; migración `20261206000000_external_tools_update.sql` (pendiente de aplicar). |
+| `e37d7e8` | Grants y pruebas SQL; migración `20261206000000_external_tools_update.sql` (aplicada posteriormente en preprod y verificada). |
 | `2c65a4e` | Redirect web de Auth y mensajes de recuperación precisos. |
 | `099ad06` | Formularios adaptables y edición/borrado de herramientas en Flutter. |
 | `1cb9d12` | Edición atómica de tareas y borrado de ocurrencias. |
@@ -338,14 +338,21 @@ Rama publicada: `fix/preproduction-tools-and-auth` (push sin `--force`; sin work
 - `auth/v1/settings` de preprod responde 200 con la clave pública del entorno.
 - Hosting live sigue en su release del 2026-11-25: **producción intacta**.
 
-### Pendiente bloqueante para editar herramientas en preprod
+### Estado de la migración `20261206000000_external_tools_update.sql` en preprod
 
-La migración `20261206000000_external_tools_update.sql` **no se ha aplicado** (restricción expresa de no ejecutar migraciones ni `db push`). Preprod está en `20261130000200` y `authenticated` conserva sólo `SELECT`/`INSERT`/`DELETE` sobre `public.external_tools`; `UPDATE` sigue revocado por `20261130000000_least_privilege_hardening.sql`.
+Verificación previa: la migración `20261206000000_external_tools_update.sql` figura como **aplicada** en preproducción `lschrymrgovuwmvxnnuu` (17/17 migraciones registradas y alineadas). `public.external_tools` tiene grant `UPDATE` para `authenticated`; RLS sigue habilitada (`enabled=true`, `forced=false`); la política `tools_update` permite `owner/admin/collaborator` y no incluye `viewer`; las demás políticas/grants de `external_tools` se verificaron sin cambios. No se reaplicó la migración ni se ejecutó `db push`.
 
-Consecuencia: crear y eliminar funcionan con los grants actuales, pero **editar una herramienta fallará en este Preview** hasta aplicar esa migración. El código, las políticas RLS y las pruebas están listos; la edición no se declara operativa en preprod.
+Instrucción de seguridad vigente: no ejecutar migraciones desde el repo principal enlazado a producción (`supabase/.temp/project-ref` = `lqxhlsprrgmnosoneggh`). Cualquier operación de migración sobre preprod debe hacerse desde un workspace/perfil aislado y con autorización explícita. Producción permanece intacta.
 
 ### Otros pendientes
 
 - SMTP propio y límites del remitente integrado: siguen afectando registro/recuperación reales.
 - La URL del Preview ya está en `site_url`/`uri_allow_list`; al expirar el canal habrá que revisar la nueva URL.
 - No se han modificado usuarios, contraseñas, RLS, Storage ni Hosting Live.
+
+### Actualización 2026-12-09 (esta rama, sin deploy)
+
+- Se corrigió la búsqueda de tareas: se mantiene la consulta de `tasks` y se resuelve el `occurrence_id` en `task_occurrences` (una sola ocurrencia por tarea); el destino navega a `/tasks/{occurrence_id}`, el identificador que espera el router/detalle. Antes se usaba `tasks.id`, lo que producía una ruta inexistente.
+- Se agregó `test/unit/search_repository_test.dart` cubriendo tarea individual, tarea de proyecto (destino de ocurrencia, no pestaña del proyecto), tarea recurrente (elección de la primera ocurrencia abierta), serie con todas las ocurrencias cerradas, tarea sin ocurrencias accesibles y no regresión de proyectos/eventos/suscripciones.
+- Validación local: `flutter analyze` sin incidencias; `flutter test -r compact` con `+163 ~1`, exit 0 (la omitida es `supabase_live_test.dart`, requiere `.env.local`); prueba específica de búsqueda 6/6 en verde.
+- No se ejecutaron migraciones ni cambios de base de datos, configuración de producción/preproducción, commit, push o deploy. El repo principal sigue enlazado a producción (`lqxhlsprrgmnosoneggh`).
