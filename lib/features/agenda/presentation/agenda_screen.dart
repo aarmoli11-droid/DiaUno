@@ -472,88 +472,92 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
           padding: const EdgeInsets.all(AppSpacing.lg),
           child: Form(
             key: _formKey,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 620),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextFormField(
-                    controller: _title,
-                    autofocus: true,
-                    decoration: const InputDecoration(labelText: 'Título'),
-                    validator: (v) => v == null || v.trim().isEmpty
-                        ? 'Escribe un título'
-                        : null,
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.calendar_today_outlined),
-                    title: Text(_date.longDate),
-                    trailing: const Text('Cambiar'),
-                    onTap: _pickDate,
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Todo el día'),
-                    value: _allDay,
-                    onChanged: (v) => setState(() => _allDay = v),
-                  ),
-                  if (!_allDay) ...[
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.schedule),
-                      title: Text('Inicio: ${_start.format(context)}'),
-                      onTap: () async {
-                        final picked = await showTimePicker(
-                          context: context,
-                          initialTime: _start,
-                        );
-                        if (picked != null) setState(() => _start = picked);
-                      },
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 620),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextFormField(
+                      controller: _title,
+                      autofocus: true,
+                      decoration: const InputDecoration(labelText: 'Título'),
+                      validator: (v) => v == null || v.trim().isEmpty
+                          ? 'Escribe un título'
+                          : null,
                     ),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.schedule),
-                      title: Text('Fin: ${_end.format(context)}'),
-                      onTap: () async {
-                        final picked = await showTimePicker(
-                          context: context,
-                          initialTime: _end,
-                        );
-                        if (picked != null) setState(() => _end = picked);
-                      },
-                    ),
-                  ],
-                  const SizedBox(height: AppSpacing.md),
-                  TextFormField(
-                    controller: _location,
-                    decoration: const InputDecoration(
-                      labelText: 'Lugar (opcional)',
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  TextFormField(
-                    controller: _description,
-                    maxLines: 4,
-                    decoration: const InputDecoration(labelText: 'Descripción'),
-                  ),
-                  if (_error != null) ...[
                     const SizedBox(height: AppSpacing.lg),
-                    Text(_error!, style: const TextStyle(color: Colors.red)),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.calendar_today_outlined),
+                      title: Text(_date.longDate),
+                      trailing: const Text('Cambiar'),
+                      onTap: _pickDate,
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Todo el día'),
+                      value: _allDay,
+                      onChanged: (v) => setState(() => _allDay = v),
+                    ),
+                    if (!_allDay) ...[
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.schedule),
+                        title: Text('Inicio: ${_start.format(context)}'),
+                        onTap: () async {
+                          final picked = await showTimePicker(
+                            context: context,
+                            initialTime: _start,
+                          );
+                          if (picked != null) setState(() => _start = picked);
+                        },
+                      ),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.schedule),
+                        title: Text('Fin: ${_end.format(context)}'),
+                        onTap: () async {
+                          final picked = await showTimePicker(
+                            context: context,
+                            initialTime: _end,
+                          );
+                          if (picked != null) setState(() => _end = picked);
+                        },
+                      ),
+                    ],
+                    const SizedBox(height: AppSpacing.md),
+                    TextFormField(
+                      controller: _location,
+                      decoration: const InputDecoration(
+                        labelText: 'Lugar (opcional)',
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    TextFormField(
+                      controller: _description,
+                      maxLines: 4,
+                      decoration: const InputDecoration(
+                        labelText: 'Descripción',
+                      ),
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: AppSpacing.lg),
+                      Text(_error!, style: const TextStyle(color: Colors.red)),
+                    ],
+                    const SizedBox(height: AppSpacing.xl),
+                    FilledButton(
+                      onPressed: _loading ? null : _submit,
+                      child: _loading
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Guardar evento'),
+                    ),
                   ],
-                  const SizedBox(height: AppSpacing.xl),
-                  FilledButton(
-                    onPressed: _loading ? null : _submit,
-                    child: _loading
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('Guardar evento'),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

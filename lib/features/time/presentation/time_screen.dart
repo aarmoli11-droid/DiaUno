@@ -56,143 +56,144 @@ class _TimeScreenState extends ConsumerState<TimeScreen> {
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(AppSpacing.lg),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 720),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(AppSpacing.xxl),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(AppRadius.lg),
-                    border: Border.all(color: p.border),
-                  ),
-                  child: Column(
-                    children: [
-                      Text(
-                        formatDuration(_elapsed.inSeconds),
-                        style: Theme.of(context).textTheme.displayLarge
-                            ?.copyWith(color: p.primary, fontSize: 46),
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-                      Text(
-                        activeEntry == null
-                            ? 'Sin temporizador activo'
-                            : 'Temporizador en curso',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: p.textSecondary,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(AppSpacing.xxl),
+                    decoration: BoxDecoration(
+                      color: p.surface,
+                      borderRadius: BorderRadius.circular(AppRadius.lg),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Column(
+                      children: [
+                        Text(
+                          formatDuration(_elapsed.inSeconds),
+                          style: Theme.of(context).textTheme.displayLarge
+                              ?.copyWith(color: p.primary, fontSize: 46),
                         ),
-                      ),
-                      const SizedBox(height: AppSpacing.lg),
-                      if (activeEntry == null)
-                        FilledButton.icon(
-                          onPressed: () async {
-                            final list = projects.value ?? const [];
-                            if (list.isEmpty) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text(
-                                    'Crea un proyecto antes de iniciar el temporizador.',
+                        const SizedBox(height: AppSpacing.sm),
+                        Text(
+                          activeEntry == null
+                              ? 'Sin temporizador activo'
+                              : 'Temporizador en curso',
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: p.textSecondary),
+                        ),
+                        const SizedBox(height: AppSpacing.lg),
+                        if (activeEntry == null)
+                          FilledButton.icon(
+                            onPressed: () async {
+                              final list = projects.value ?? const [];
+                              if (list.isEmpty) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Crea un proyecto antes de iniciar el temporizador.',
+                                    ),
                                   ),
-                                ),
-                              );
-                              return;
-                            }
-                            try {
+                                );
+                                return;
+                              }
+                              try {
+                                await ref
+                                    .read(timeActionsProvider.notifier)
+                                    .start(projectId: list.first.id);
+                                ref.invalidate(activeTimerProvider);
+                              } catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(e.toString())),
+                                  );
+                                }
+                              }
+                            },
+                            icon: const Icon(Icons.play_arrow),
+                            label: const Text('Iniciar temporizador'),
+                          )
+                        else
+                          OutlinedButton.icon(
+                            onPressed: () async {
                               await ref
                                   .read(timeActionsProvider.notifier)
-                                  .start(projectId: list.first.id);
-                              ref.invalidate(activeTimerProvider);
-                            } catch (e) {
-                              if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text(e.toString())),
-                                );
-                              }
-                            }
-                          },
-                          icon: const Icon(Icons.play_arrow),
-                          label: const Text('Iniciar temporizador'),
-                        )
-                      else
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            await ref
-                                .read(timeActionsProvider.notifier)
-                                .stop(activeEntry.id);
-                            _startedAt = null;
-                            _elapsed = Duration.zero;
-                          },
-                          icon: const Icon(Icons.stop),
-                          label: const Text('Detener y guardar'),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.xl),
-                Text(
-                  'Registro manual',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: AppSpacing.md),
-                OutlinedButton.icon(
-                  onPressed: () => _showManualDialog(context, ref),
-                  icon: const Icon(Icons.add_circle_outline),
-                  label: const Text('Añadir tiempo manualmente'),
-                ),
-                const SizedBox(height: AppSpacing.xl),
-                Text(
-                  'Registros',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: AppSpacing.md),
-                AsyncView(
-                  value: entries,
-                  empty: (list) => list.isEmpty,
-                  builder: (context, list) => Column(
-                    children: list
-                        .map(
-                          (e) => ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            leading: Icon(
-                              e.isManual ? Icons.edit_calendar : Icons.timer,
-                              size: 18,
-                            ),
-                            title: Text(
-                              e.description.isEmpty
-                                  ? (e.projectId == null
-                                        ? 'Tiempo registrado'
-                                        : 'Proyecto')
-                                  : e.description,
-                              style: Theme.of(context).textTheme.bodyMedium,
-                            ),
-                            subtitle: Text(
-                              DateFormat(
-                                'd MMM',
-                                'es',
-                              ).format(e.startedAt.toLocal()),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(formatDuration(e.durationSeconds)),
-                                IconButton(
-                                  icon: const Icon(Icons.delete_outline),
-                                  onPressed: () async {
-                                    await ref
-                                        .read(timeActionsProvider.notifier)
-                                        .delete(e.id);
-                                  },
-                                ),
-                              ],
-                            ),
+                                  .stop(activeEntry.id);
+                              _startedAt = null;
+                              _elapsed = Duration.zero;
+                            },
+                            icon: const Icon(Icons.stop),
+                            label: const Text('Detener y guardar'),
                           ),
-                        )
-                        .toList(),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: AppSpacing.xl),
+                  Text(
+                    'Registro manual',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  OutlinedButton.icon(
+                    onPressed: () => _showManualDialog(context, ref),
+                    icon: const Icon(Icons.add_circle_outline),
+                    label: const Text('Añadir tiempo manualmente'),
+                  ),
+                  const SizedBox(height: AppSpacing.xl),
+                  Text(
+                    'Registros',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  AsyncView(
+                    value: entries,
+                    empty: (list) => list.isEmpty,
+                    builder: (context, list) => Column(
+                      children: list
+                          .map(
+                            (e) => ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(
+                                e.isManual ? Icons.edit_calendar : Icons.timer,
+                                size: 18,
+                              ),
+                              title: Text(
+                                e.description.isEmpty
+                                    ? (e.projectId == null
+                                          ? 'Tiempo registrado'
+                                          : 'Proyecto')
+                                    : e.description,
+                                style: Theme.of(context).textTheme.bodyMedium,
+                              ),
+                              subtitle: Text(
+                                DateFormat(
+                                  'd MMM',
+                                  'es',
+                                ).format(e.startedAt.toLocal()),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(formatDuration(e.durationSeconds)),
+                                  IconButton(
+                                    icon: const Icon(Icons.delete_outline),
+                                    onPressed: () async {
+                                      await ref
+                                          .read(timeActionsProvider.notifier)
+                                          .delete(e.id);
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

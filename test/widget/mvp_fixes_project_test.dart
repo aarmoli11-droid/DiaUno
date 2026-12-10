@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -396,6 +397,31 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    // `url_launcher` usa este canal en la plataforma MethodChannel; mockearlo
+    // evita depender del navegador y permite comprobar la URL lanzada.
+    List<MethodCall> mockUrlLauncher({bool launchResult = true}) {
+      final calls = <MethodCall>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('plugins.flutter.io/url_launcher');
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'launch') return launchResult;
+        if (call.method == 'canLaunch') return true;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      return calls;
+    }
+
+    Future<void> pulsarHerramienta(WidgetTester tester) async {
+      final title = find.text('Tablero');
+      await tester.ensureVisible(title);
+      await tester.pumpAndSettle();
+      await tester.tap(title);
+      await tester.pumpAndSettle();
+    }
+
     ExternalTool tool({
       String id = 't1',
       String name = 'Tablero',
@@ -443,6 +469,135 @@ void main() {
       await tester.tap(find.text('Añadir herramienta'));
       await tester.pumpAndSettle();
     }
+
+    testWidgets('pulsar la tarjeta pide confirmación para abrir el enlace', (
+      tester,
+    ) async {
+      _setSize(tester, 800);
+      final actions = _FakeProjectActions();
+      await abrirPestanaHerramientas(tester, actions, tools: [tool()]);
+
+      await pulsarHerramienta(tester);
+
+      expect(find.text('Abrir herramienta'), findsOneWidget);
+      expect(find.text('¿Deseas abrir este enlace?'), findsOneWidget);
+      expect(find.text('Abrir enlace'), findsOneWidget);
+      expect(find.text('Cancelar'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      // No se navega al buscador ni a otra pantalla.
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('cancelar cierra el diálogo sin abrir el enlace', (
+      tester,
+    ) async {
+      _setSize(tester, 800);
+      final actions = _FakeProjectActions();
+      final calls = mockUrlLauncher();
+      await abrirPestanaHerramientas(tester, actions, tools: [tool()]);
+
+      await pulsarHerramienta(tester);
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Abrir herramienta'), findsNothing);
+      expect(calls.where((call) => call.method == 'launch'), isEmpty);
+      expect(actions.deletedTools, isEmpty);
+    });
+
+    testWidgets('abrir enlace lanza la URL externa correcta', (tester) async {
+      _setSize(tester, 800);
+      final actions = _FakeProjectActions();
+      final calls = mockUrlLauncher();
+      await abrirPestanaHerramientas(tester, actions, tools: [tool()]);
+
+      await pulsarHerramienta(tester);
+      await tester.tap(find.text('Abrir enlace'));
+      await tester.pumpAndSettle();
+
+      final launches = calls
+          .where((call) => call.method == 'launch')
+          .toList(growable: false);
+      expect(launches, hasLength(1));
+      expect(
+        (launches.single.arguments as Map)['url'],
+        'https://ejemplo.com/board',
+      );
+      expect(find.text('Abrir herramienta'), findsNothing);
+    });
+
+    testWidgets('una URL sin protocolo se normaliza al abrirla', (
+      tester,
+    ) async {
+      _setSize(tester, 800);
+      final actions = _FakeProjectActions();
+      final calls = mockUrlLauncher();
+      await abrirPestanaHerramientas(
+        tester,
+        actions,
+        tools: [tool(url: 'ejemplo.com/tablero')],
+      );
+
+      await pulsarHerramienta(tester);
+      await tester.tap(find.text('Abrir enlace'));
+      await tester.pumpAndSettle();
+
+      final launches = calls
+          .where((call) => call.method == 'launch')
+          .toList(growable: false);
+      expect(launches, hasLength(1));
+      expect(
+        (launches.single.arguments as Map)['url'],
+        'https://ejemplo.com/tablero',
+      );
+    });
+
+    testWidgets('muestra un mensaje claro si el enlace no puede abrirse', (
+      tester,
+    ) async {
+      _setSize(tester, 800);
+      final actions = _FakeProjectActions();
+      mockUrlLauncher(launchResult: false);
+      await abrirPestanaHerramientas(tester, actions, tools: [tool()]);
+
+      await pulsarHerramienta(tester);
+      await tester.tap(find.text('Abrir enlace'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No se pudo abrir el enlace.'), findsOneWidget);
+    });
+
+    testWidgets('el lápiz edita sin abrir el diálogo de enlace', (
+      tester,
+    ) async {
+      _setSize(tester, 360);
+      final actions = _FakeProjectActions();
+      await abrirPestanaHerramientas(tester, actions, tools: [tool()]);
+
+      await abrirEdicion(tester);
+
+      expect(find.text('Editar herramienta'), findsOneWidget);
+      expect(find.text('Abrir herramienta'), findsNothing);
+      expect(find.text('¿Deseas abrir este enlace?'), findsNothing);
+    });
+
+    testWidgets('el basurero confirma sin abrir el diálogo de enlace', (
+      tester,
+    ) async {
+      _setSize(tester, 360);
+      final actions = _FakeProjectActions();
+      await abrirPestanaHerramientas(tester, actions, tools: [tool()]);
+
+      await pulsarEliminar(tester);
+
+      expect(find.text('Eliminar herramienta'), findsOneWidget);
+      expect(find.text('Abrir herramienta'), findsNothing);
+      expect(find.text('¿Deseas abrir este enlace?'), findsNothing);
+
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(actions.deletedTools, isEmpty);
+    });
 
     testWidgets('normaliza una URL sin esquema antes de guardar', (
       tester,

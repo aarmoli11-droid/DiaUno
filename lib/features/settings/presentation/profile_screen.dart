@@ -30,120 +30,122 @@ class ProfileScreen extends ConsumerWidget {
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(AppSpacing.lg),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(AppSpacing.lg),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    border: Border.all(color: p.border),
-                  ),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        backgroundColor: p.primary.withValues(alpha: 0.14),
-                        child: Icon(Icons.person_outline, color: p.primary),
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              displayName,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                            if (user?.email case final email?)
-                              Text(
-                                email,
-                                style: Theme.of(context).textTheme.bodySmall
-                                    ?.copyWith(color: p.textSecondary),
-                              ),
-                          ],
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(AppSpacing.lg),
+                    decoration: BoxDecoration(
+                      color: p.surface,
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          backgroundColor: p.primary.withValues(alpha: 0.14),
+                          child: Icon(Icons.person_outline, color: p.primary),
                         ),
+                        const SizedBox(width: AppSpacing.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                displayName,
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              if (user?.email case final email?)
+                                Text(
+                                  email,
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(color: p.textSecondary),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xl),
+                  Text(
+                    'Apariencia',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  SegmentedButton<ThemeMode>(
+                    segments: const [
+                      ButtonSegment(
+                        value: ThemeMode.system,
+                        icon: Icon(Icons.brightness_auto),
+                        label: Text('Sistema'),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.light,
+                        icon: Icon(Icons.light_mode),
+                        label: Text('Claro'),
+                      ),
+                      ButtonSegment(
+                        value: ThemeMode.dark,
+                        icon: Icon(Icons.dark_mode),
+                        label: Text('Oscuro'),
                       ),
                     ],
+                    selected: {mode},
+                    onSelectionChanged: signingOut
+                        ? null
+                        : (values) async {
+                            await ref
+                                .read(settingsActionsProvider.notifier)
+                                .setTheme(values.first);
+                          },
                   ),
-                ),
-                const SizedBox(height: AppSpacing.xl),
-                Text(
-                  'Apariencia',
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                const SizedBox(height: AppSpacing.md),
-                SegmentedButton<ThemeMode>(
-                  segments: const [
-                    ButtonSegment(
-                      value: ThemeMode.system,
-                      icon: Icon(Icons.brightness_auto),
-                      label: Text('Sistema'),
-                    ),
-                    ButtonSegment(
-                      value: ThemeMode.light,
-                      icon: Icon(Icons.light_mode),
-                      label: Text('Claro'),
-                    ),
-                    ButtonSegment(
-                      value: ThemeMode.dark,
-                      icon: Icon(Icons.dark_mode),
-                      label: Text('Oscuro'),
-                    ),
-                  ],
-                  selected: {mode},
-                  onSelectionChanged: signingOut
-                      ? null
-                      : (values) async {
-                          await ref
-                              .read(settingsActionsProvider.notifier)
-                              .setTheme(values.first);
-                        },
-                ),
-                const SizedBox(height: AppSpacing.xl),
-                Text('Cuenta', style: Theme.of(context).textTheme.titleLarge),
-                const SizedBox(height: AppSpacing.md),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.settings_outlined),
-                  title: const Text('Ajustes completos'),
-                  subtitle: const Text('Sincronización y preferencias.'),
-                  onTap: () => context.push('/settings'),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.logout, color: p.error),
-                  title: Text(
-                    'Cerrar sesión',
-                    style: TextStyle(color: p.error),
+                  const SizedBox(height: AppSpacing.xl),
+                  Text('Cuenta', style: Theme.of(context).textTheme.titleLarge),
+                  const SizedBox(height: AppSpacing.md),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.settings_outlined),
+                    title: const Text('Ajustes completos'),
+                    subtitle: const Text('Sincronización y preferencias.'),
+                    onTap: () => context.push('/settings'),
                   ),
-                  trailing: signingOut
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : null,
-                  onTap: signingOut
-                      ? null
-                      : () async {
-                          await ref
-                              .read(authActionsProvider.notifier)
-                              .signOut();
-                          if (context.mounted) context.go('/auth/welcome');
-                        },
-                ),
-                const SizedBox(height: AppSpacing.xl),
-                Text(
-                  '${Brand.name} ${Brand.version} · ${Brand.tagline}',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: p.textSecondary),
-                ),
-              ],
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.logout, color: p.error),
+                    title: Text(
+                      'Cerrar sesión',
+                      style: TextStyle(color: p.error),
+                    ),
+                    trailing: signingOut
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : null,
+                    onTap: signingOut
+                        ? null
+                        : () async {
+                            await ref
+                                .read(authActionsProvider.notifier)
+                                .signOut();
+                            if (context.mounted) context.go('/auth/welcome');
+                          },
+                  ),
+                  const SizedBox(height: AppSpacing.xl),
+                  Text(
+                    '${Brand.name} ${Brand.version} · ${Brand.tagline}',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodySmall?.copyWith(color: p.textSecondary),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/errors/app_failure.dart';
 import '../../../core/providers/core_providers.dart';
@@ -684,7 +685,7 @@ class _ToolsTab extends ConsumerWidget {
                   ),
                 ],
               ),
-              onTap: () => context.push('/search'),
+              onTap: () => _openSavedTool(context, tool),
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -730,6 +731,58 @@ Future<void> _openToolForm(
           tool == null ? 'Herramienta guardada.' : 'Herramienta actualizada.',
         ),
       ),
+    );
+  }
+}
+
+/// Pregunta antes de abrir una herramienta guardada y, si se confirma, abre su
+/// URL en el navegador externo. La tarjeta nunca navega al buscador ni cambia
+/// de pantalla; sólo este diálogo decide entre abrir o cancelar.
+Future<void> _openSavedTool(BuildContext context, ExternalTool tool) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const ProjectDialogTitle(text: 'Abrir herramienta'),
+      content: const Text('¿Deseas abrir este enlace?'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('Abrir enlace'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed != true) return;
+
+  // La URL guardada ya pasó por esta normalización; se repite por si un
+  // registro antiguo se guardó sin esquema. Nunca se abre otra cosa que http(s).
+  final normalized = ToolUrl.normalize(tool.url);
+  if (normalized == null) {
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('No se pudo abrir el enlace: la URL no es válida.'),
+      ),
+    );
+    return;
+  }
+  try {
+    final opened = await launchUrl(
+      Uri.parse(normalized),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('No se pudo abrir el enlace.')),
+      );
+    }
+  } catch (_) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('No se pudo abrir el enlace.')),
     );
   }
 }

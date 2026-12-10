@@ -346,78 +346,80 @@ class _TaskEditFieldsState extends ConsumerState<_TaskEditFields> {
     final errorColor = Theme.of(context).colorScheme.error;
     return Form(
       key: _formKey,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextFormField(
-              controller: _title,
-              autofocus: true,
-              maxLength: 160,
-              decoration: const InputDecoration(
-                labelText: 'Título',
-                helperText: '',
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                controller: _title,
+                autofocus: true,
+                maxLength: 160,
+                decoration: const InputDecoration(
+                  labelText: 'Título',
+                  helperText: '',
+                ),
+                validator: (v) {
+                  final value = v?.trim() ?? '';
+                  if (value.isEmpty) return 'Escribe un título';
+                  if (value.length > 160) return 'Máximo 160 caracteres';
+                  return null;
+                },
               ),
-              validator: (v) {
-                final value = v?.trim() ?? '';
-                if (value.isEmpty) return 'Escribe un título';
-                if (value.length > 160) return 'Máximo 160 caracteres';
-                return null;
-              },
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            TextFormField(
-              controller: _description,
-              maxLines: 3,
-              decoration: const InputDecoration(labelText: 'Descripción'),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            TextFormField(
-              controller: _date,
-              keyboardType: TextInputType.datetime,
-              decoration: InputDecoration(
-                labelText: 'Fecha de la ocurrencia',
-                hintText: 'YYYY-MM-DD',
-                suffixIcon: IconButton(
-                  tooltip: 'Elegir fecha',
-                  icon: const Icon(Icons.calendar_today),
-                  onPressed: _pickDate,
+              const SizedBox(height: AppSpacing.lg),
+              TextFormField(
+                controller: _description,
+                maxLines: 3,
+                decoration: const InputDecoration(labelText: 'Descripción'),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              TextFormField(
+                controller: _date,
+                keyboardType: TextInputType.datetime,
+                decoration: InputDecoration(
+                  labelText: 'Fecha de la ocurrencia',
+                  hintText: 'YYYY-MM-DD',
+                  suffixIcon: IconButton(
+                    tooltip: 'Elegir fecha',
+                    icon: const Icon(Icons.calendar_today),
+                    onPressed: _pickDate,
+                  ),
+                ),
+                validator: (v) => Date.tryParse(v?.trim() ?? '') == null
+                    ? 'Usa el formato YYYY-MM-DD.'
+                    : null,
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.sm),
+                child: Text(
+                  'El título y la descripción se aplicarán a toda la serie. '
+                  'La fecha modificará únicamente esta ocurrencia.',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
-              validator: (v) => Date.tryParse(v?.trim() ?? '') == null
-                  ? 'Usa el formato YYYY-MM-DD.'
-                  : null,
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.sm),
-              child: Text(
-                'El título y la descripción se aplicarán a toda la serie. '
-                'La fecha modificará únicamente esta ocurrencia.',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: AppSpacing.lg),
-              Text(
-                _error!,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: errorColor),
+              if (_error != null) ...[
+                const SizedBox(height: AppSpacing.lg),
+                Text(
+                  _error!,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: errorColor),
+                ),
+              ],
+              const SizedBox(height: AppSpacing.xl),
+              FilledButton(
+                onPressed: _saving ? null : _submit,
+                child: _saving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Guardar cambios'),
               ),
             ],
-            const SizedBox(height: AppSpacing.xl),
-            FilledButton(
-              onPressed: _saving ? null : _submit,
-              child: _saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Guardar cambios'),
-            ),
-          ],
+          ),
         ),
       ),
     );

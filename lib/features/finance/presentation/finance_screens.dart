@@ -367,120 +367,142 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
           padding: const EdgeInsets.all(AppSpacing.lg),
           child: Form(
             key: _formKey,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 620),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SegmentedButton<TransactionType>(
-                    segments: const [
-                      ButtonSegment(
-                        value: TransactionType.expense,
-                        label: Text('Gasto'),
-                      ),
-                      ButtonSegment(
-                        value: TransactionType.income,
-                        label: Text('Ingreso'),
-                      ),
-                    ],
-                    selected: {_type},
-                    onSelectionChanged: (v) => setState(() => _type = v.first),
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  TextFormField(
-                    controller: _description,
-                    autofocus: true,
-                    decoration: const InputDecoration(labelText: 'Descripción'),
-                    validator: (v) => v == null || v.trim().isEmpty
-                        ? 'Escribe una descripción'
-                        : null,
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: _amount,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: const InputDecoration(
-                            labelText: 'Importe',
-                          ),
-                          validator: (v) => (double.tryParse(v ?? '') ?? 0) > 0
-                              ? null
-                              : 'Mayor que cero',
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 620),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SegmentedButton<TransactionType>(
+                      segments: const [
+                        ButtonSegment(
+                          value: TransactionType.expense,
+                          label: Text('Gasto'),
                         ),
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      DropdownButtonFormField<String>(
-                        initialValue: _currency,
-                        decoration: const InputDecoration(labelText: 'Moneda'),
-                        items: const [
-                          DropdownMenuItem(value: 'USD', child: Text('USD')),
-                          DropdownMenuItem(value: 'EUR', child: Text('EUR')),
-                          DropdownMenuItem(value: 'CRC', child: Text('CRC')),
-                        ],
-                        onChanged: (v) =>
-                            setState(() => _currency = v ?? 'USD'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: _date,
-                          decoration: const InputDecoration(
-                            labelText: 'Fecha (YYYY-MM-DD)',
-                          ),
+                        ButtonSegment(
+                          value: TransactionType.income,
+                          label: Text('Ingreso'),
                         ),
-                      ),
-                      const SizedBox(width: AppSpacing.md),
-                      Expanded(
-                        child: TextFormField(
-                          controller: _category,
-                          decoration: const InputDecoration(
-                            labelText: 'Categoría',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  DropdownButtonFormField<PaymentStatus>(
-                    initialValue: _status,
-                    decoration: const InputDecoration(labelText: 'Estado'),
-                    items: PaymentStatus.values
-                        .map(
-                          (v) =>
-                              DropdownMenuItem(value: v, child: Text(v.label)),
-                        )
-                        .toList(),
-                    onChanged: (v) => setState(() => _status = v ?? _status),
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  const InfoCard(
-                    text:
-                        'El importe histórico es inmutable: se guarda una vez y no se reescribe.',
-                  ),
-                  if (_error != null) ...[
+                      ],
+                      selected: {_type},
+                      onSelectionChanged: (v) =>
+                          setState(() => _type = v.first),
+                    ),
                     const SizedBox(height: AppSpacing.lg),
-                    Text(_error!, style: const TextStyle(color: Colors.red)),
-                  ],
-                  const SizedBox(height: AppSpacing.xl),
-                  FilledButton(
-                    onPressed: _saving ? null : _submit,
-                    child: _saving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                    TextFormField(
+                      controller: _description,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Descripción',
+                      ),
+                      validator: (v) => v == null || v.trim().isEmpty
+                          ? 'Escribe una descripción'
+                          : null,
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _amount,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: const InputDecoration(
+                              labelText: 'Importe',
+                            ),
+                            validator: (v) =>
+                                (double.tryParse(v ?? '') ?? 0) > 0
+                                ? null
+                                : 'Mayor que cero',
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.md),
+                        SizedBox(
+                          width: 132,
+                          child: DropdownButtonFormField<String>(
+                            initialValue: _currency,
+                            decoration: const InputDecoration(
+                              labelText: 'Moneda',
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'USD',
+                                child: Text('USD'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'EUR',
+                                child: Text('EUR'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'CRC',
+                                child: Text('CRC'),
+                              ),
+                            ],
+                            onChanged: (v) =>
+                                setState(() => _currency = v ?? 'USD'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _date,
+                            decoration: const InputDecoration(
+                              labelText: 'Fecha (YYYY-MM-DD)',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.md),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _category,
+                            decoration: const InputDecoration(
+                              labelText: 'Categoría',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    DropdownButtonFormField<PaymentStatus>(
+                      initialValue: _status,
+                      decoration: const InputDecoration(labelText: 'Estado'),
+                      items: PaymentStatus.values
+                          .map(
+                            (v) => DropdownMenuItem(
+                              value: v,
+                              child: Text(v.label),
+                            ),
                           )
-                        : const Text('Guardar movimiento'),
-                  ),
-                ],
+                          .toList(),
+                      onChanged: (v) => setState(() => _status = v ?? _status),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    const InfoCard(
+                      text:
+                          'El importe histórico es inmutable: se guarda una vez y no se reescribe.',
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: AppSpacing.lg),
+                      Text(_error!, style: const TextStyle(color: Colors.red)),
+                    ],
+                    const SizedBox(height: AppSpacing.xl),
+                    FilledButton(
+                      onPressed: _saving ? null : _submit,
+                      child: _saving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Guardar movimiento'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -650,79 +672,83 @@ class _SubscriptionFormScreenState
           padding: const EdgeInsets.all(AppSpacing.lg),
           child: Form(
             key: _formKey,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 620),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextFormField(
-                    controller: _name,
-                    autofocus: true,
-                    decoration: const InputDecoration(labelText: 'Nombre'),
-                    validator: (v) =>
-                        v == null || v.trim().isEmpty ? 'Requerido' : null,
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  TextFormField(
-                    controller: _provider,
-                    decoration: const InputDecoration(labelText: 'Proveedor'),
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  TextFormField(
-                    controller: _amount,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 620),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextFormField(
+                      controller: _name,
+                      autofocus: true,
+                      decoration: const InputDecoration(labelText: 'Nombre'),
+                      validator: (v) =>
+                          v == null || v.trim().isEmpty ? 'Requerido' : null,
                     ),
-                    decoration: const InputDecoration(labelText: 'Importe'),
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  DropdownButtonFormField<BillingCycle>(
-                    initialValue: _cycle,
-                    decoration: const InputDecoration(labelText: 'Ciclo'),
-                    items: BillingCycle.values
-                        .map(
-                          (v) =>
-                              DropdownMenuItem(value: v, child: Text(v.label)),
-                        )
-                        .toList(),
-                    onChanged: (v) => setState(() => _cycle = v ?? _cycle),
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  TextFormField(
-                    controller: _nextPayment,
-                    decoration: const InputDecoration(
-                      labelText: 'Próximo pago (YYYY-MM-DD)',
-                    ),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Compartida'),
-                    subtitle: const Text(
-                      'Permite distribuir el coste entre proyectos/personas.',
-                    ),
-                    value: _shared,
-                    onChanged: (v) => setState(() => _shared = v),
-                  ),
-                  const InfoCard(
-                    text:
-                        'La suscripción se registra una sola vez. Las distribuciones reparten ese importe; no crean gastos nuevos.',
-                  ),
-                  if (_error != null) ...[
                     const SizedBox(height: AppSpacing.lg),
-                    Text(_error!, style: const TextStyle(color: Colors.red)),
-                  ],
-                  const SizedBox(height: AppSpacing.xl),
-                  FilledButton(
-                    onPressed: _saving ? null : _submit,
-                    child: _saving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                    TextFormField(
+                      controller: _provider,
+                      decoration: const InputDecoration(labelText: 'Proveedor'),
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    TextFormField(
+                      controller: _amount,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: const InputDecoration(labelText: 'Importe'),
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    DropdownButtonFormField<BillingCycle>(
+                      initialValue: _cycle,
+                      decoration: const InputDecoration(labelText: 'Ciclo'),
+                      items: BillingCycle.values
+                          .map(
+                            (v) => DropdownMenuItem(
+                              value: v,
+                              child: Text(v.label),
+                            ),
                           )
-                        : const Text('Guardar suscripción'),
-                  ),
-                ],
+                          .toList(),
+                      onChanged: (v) => setState(() => _cycle = v ?? _cycle),
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    TextFormField(
+                      controller: _nextPayment,
+                      decoration: const InputDecoration(
+                        labelText: 'Próximo pago (YYYY-MM-DD)',
+                      ),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Compartida'),
+                      subtitle: const Text(
+                        'Permite distribuir el coste entre proyectos/personas.',
+                      ),
+                      value: _shared,
+                      onChanged: (v) => setState(() => _shared = v),
+                    ),
+                    const InfoCard(
+                      text:
+                          'La suscripción se registra una sola vez. Las distribuciones reparten ese importe; no crean gastos nuevos.',
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: AppSpacing.lg),
+                      Text(_error!, style: const TextStyle(color: Colors.red)),
+                    ],
+                    const SizedBox(height: AppSpacing.xl),
+                    FilledButton(
+                      onPressed: _saving ? null : _submit,
+                      child: _saving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Guardar suscripción'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -985,149 +1011,154 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(AppSpacing.lg),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                InfoCard(
-                  text:
-                      'Total a repartir: ${formatMoney(_total)}. El gasto original no se duplica.',
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                SegmentedButton<DistributionMode>(
-                  segments: DistributionMode.values
-                      .map((m) => ButtonSegment(value: m, label: Text(m.label)))
-                      .toList(),
-                  selected: {_mode},
-                  onSelectionChanged: (v) => setState(() => _mode = v.first),
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                const Text('Destinatario real'),
-                const SizedBox(height: AppSpacing.sm),
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(
-                      value: true,
-                      label: Text('Proyecto'),
-                      icon: Icon(Icons.folder_outlined),
-                    ),
-                    ButtonSegment(
-                      value: false,
-                      label: Text('Persona'),
-                      icon: Icon(Icons.person_outline),
-                    ),
-                  ],
-                  selected: {_targetIsProject},
-                  onSelectionChanged: (v) => _switchTarget(v.first),
-                ),
-                const SizedBox(height: AppSpacing.md),
-                if (_targetIsProject) _projectPicker() else _personPicker(),
-                const SizedBox(height: AppSpacing.md),
-                Row(
-                  children: [
-                    SizedBox(
-                      width: 110,
-                      child: TextField(
-                        controller: _value,
-                        enabled: _mode != DistributionMode.equal,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: InputDecoration(
-                          labelText: _mode == DistributionMode.amount
-                              ? 'Importe'
-                              : _mode == DistributionMode.percent
-                              ? '%'
-                              : '1 parte',
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 680),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  InfoCard(
+                    text:
+                        'Total a repartir: ${formatMoney(_total)}. El gasto original no se duplica.',
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  SegmentedButton<DistributionMode>(
+                    segments: DistributionMode.values
+                        .map(
+                          (m) => ButtonSegment(value: m, label: Text(m.label)),
+                        )
+                        .toList(),
+                    selected: {_mode},
+                    onSelectionChanged: (v) => setState(() => _mode = v.first),
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  const Text('Destinatario real'),
+                  const SizedBox(height: AppSpacing.sm),
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(
+                        value: true,
+                        label: Text('Proyecto'),
+                        icon: Icon(Icons.folder_outlined),
+                      ),
+                      ButtonSegment(
+                        value: false,
+                        label: Text('Persona'),
+                        icon: Icon(Icons.person_outline),
+                      ),
+                    ],
+                    selected: {_targetIsProject},
+                    onSelectionChanged: (v) => _switchTarget(v.first),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  if (_targetIsProject) _projectPicker() else _personPicker(),
+                  const SizedBox(height: AppSpacing.md),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 110,
+                        child: TextField(
+                          controller: _value,
+                          enabled: _mode != DistributionMode.equal,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: _mode == DistributionMode.amount
+                                ? 'Importe'
+                                : _mode == DistributionMode.percent
+                                ? '%'
+                                : '1 parte',
+                          ),
                         ),
                       ),
+                      const SizedBox(width: AppSpacing.sm),
+                      IconButton.filled(
+                        tooltip: 'Añadir',
+                        onPressed: _selectedId == null ? null : _addEntry,
+                        icon: const Icon(Icons.add),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  if (_entries.isEmpty)
+                    const EmptyState(
+                      icon: Icons.group_outlined,
+                      title: 'Sin participantes',
+                      message:
+                          'Añade al menos una persona o proyecto para repartir el coste.',
+                    )
+                  else
+                    Column(
+                      children: _entries.asMap().entries.map((entry) {
+                        final index = entry.key;
+                        final item = entry.value;
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(item.$1),
+                          subtitle: Text(
+                            _mode == DistributionMode.equal
+                                ? '1 parte'
+                                : _mode == DistributionMode.percent
+                                ? '${item.$2} %'
+                                : formatMoney(item.$2),
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.close),
+                            onPressed: () =>
+                                setState(() => _entries.removeAt(index)),
+                          ),
+                        );
+                      }).toList(),
                     ),
-                    const SizedBox(width: AppSpacing.sm),
-                    IconButton.filled(
-                      tooltip: 'Añadir',
-                      onPressed: _selectedId == null ? null : _addEntry,
-                      icon: const Icon(Icons.add),
+                  if (previewError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.md),
+                      child: Text(
+                        previewError,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    )
+                  else if (preview.isNotEmpty) ...[
+                    const Divider(height: AppSpacing.xl),
+                    Text(
+                      'Vista previa',
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                if (_entries.isEmpty)
-                  const EmptyState(
-                    icon: Icons.group_outlined,
-                    title: 'Sin participantes',
-                    message:
-                        'Añade al menos una persona o proyecto para repartir el coste.',
-                  )
-                else
-                  Column(
-                    children: _entries.asMap().entries.map((entry) {
-                      final index = entry.key;
-                      final item = entry.value;
-                      return ListTile(
+                    ...preview.map(
+                      (s) => ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: Text(item.$1),
-                        subtitle: Text(
-                          _mode == DistributionMode.equal
-                              ? '1 parte'
-                              : _mode == DistributionMode.percent
-                              ? '${item.$2} %'
-                              : formatMoney(item.$2),
-                        ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.close),
-                          onPressed: () =>
-                              setState(() => _entries.removeAt(index)),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                if (previewError != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: AppSpacing.md),
-                    child: Text(
-                      previewError,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.error,
+                        title: Text(s.label),
+                        trailing: Text(formatMoney(s.amount)),
                       ),
                     ),
-                  )
-                else if (preview.isNotEmpty) ...[
-                  const Divider(height: AppSpacing.xl),
-                  Text(
-                    'Vista previa',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  ...preview.map(
-                    (s) => ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(s.label),
-                      trailing: Text(formatMoney(s.amount)),
+                  ],
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.md),
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(color: Colors.red),
+                      ),
                     ),
+                  const SizedBox(height: AppSpacing.xl),
+                  FilledButton(
+                    onPressed:
+                        _saving || previewError != null || _entries.isEmpty
+                        ? null
+                        : _save,
+                    child: _saving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Guardar distribución'),
                   ),
                 ],
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: AppSpacing.md),
-                    child: Text(
-                      _error!,
-                      style: const TextStyle(color: Colors.red),
-                    ),
-                  ),
-                const SizedBox(height: AppSpacing.xl),
-                FilledButton(
-                  onPressed: _saving || previewError != null || _entries.isEmpty
-                      ? null
-                      : _save,
-                  child: _saving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text('Guardar distribución'),
-                ),
-              ],
+              ),
             ),
           ),
         ),
