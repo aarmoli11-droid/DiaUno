@@ -24,9 +24,8 @@ import 'package:diauno/features/tasks/application/tasks_controller.dart';
 import 'package:diauno/features/tasks/domain/task.dart';
 import 'package:diauno/features/tasks/presentation/task_edit_screen.dart';
 import 'package:diauno/features/tasks/presentation/task_screens.dart';
-import 'package:diauno/features/time/application/time_controller.dart';
-import 'package:diauno/features/time/data/time_repository.dart';
 import 'package:diauno/features/time/presentation/time_screen.dart';
+import 'package:diauno/shared/widgets/async_view.dart';
 
 const _mobileWidths = [320.0, 360.0, 390.0];
 const _tabletWidths = [768.0];
@@ -279,23 +278,22 @@ void main() {
     for (final width in [_mobileWidths.first, 1751.0]) {
       testWidgets('centra el contenido a ${width.toInt()}px', (tester) async {
         _setSize(tester, width);
-        await _pump(
-          tester,
-          const TimeScreen(),
-          overrides: [
-            activeTimerProvider.overrideWith((ref) async => null),
-            timeEntriesProvider.overrideWith(
-              (ref) async => const <TimeEntry>[],
-            ),
-            projectsProvider.overrideWith((ref) async => <Project>[]),
-          ],
-        );
+        await _pump(tester, const TimeScreen());
 
         _expectContenidoAlineado(
           tester,
-          find.widgetWithText(OutlinedButton, 'Añadir tiempo manualmente'),
+          find.byType(EmptyState),
           width,
           maxWidth: 720,
+        );
+        expect(find.text('Temporizador'), findsOneWidget);
+        expect(
+          find.text(
+            'El temporizador está temporalmente en mantenimiento. Estamos '
+            'trabajando en esta funcionalidad para ofrecerte una mejor '
+            'experiencia',
+          ),
+          findsOneWidget,
         );
       });
     }

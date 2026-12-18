@@ -8,6 +8,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:diauno/core/providers/core_providers.dart';
 import 'package:diauno/core/theme/app_theme.dart';
+import 'package:diauno/core/theme/tokens.dart';
 import 'package:diauno/core/utils/date_x.dart';
 import 'package:diauno/features/auth/application/auth_controller.dart';
 import 'package:diauno/features/projects/application/projects_controller.dart';
@@ -35,7 +36,34 @@ class _FakeProjectActions extends ProjectActions {
         })
       >[];
   final deletedTools = <({String projectId, String toolId})>[];
+  final addedMembers =
+      <({String projectId, String userId, ProjectRole role})>[];
+  final roleChanges = <({String projectId, String userId, ProjectRole role})>[];
+  final removedMembers = <({String projectId, String userId})>[];
   Object? failure;
+
+  @override
+  Future<void> addMember(
+    String projectId,
+    String userId,
+    ProjectRole role,
+  ) async {
+    addedMembers.add((projectId: projectId, userId: userId, role: role));
+  }
+
+  @override
+  Future<void> setMemberRole(
+    String projectId,
+    String userId,
+    ProjectRole role,
+  ) async {
+    roleChanges.add((projectId: projectId, userId: userId, role: role));
+  }
+
+  @override
+  Future<void> removeMember(String projectId, String userId) async {
+    removedMembers.add((projectId: projectId, userId: userId));
+  }
 
   @override
   Future<Project> create(Project project) async {
@@ -126,6 +154,7 @@ List<dynamic> _commonOverrides(
   _FakeProjectActions actions, {
   Project? detail,
   List<ExternalTool> tools = const [],
+  VoidCallback? onMembersRead,
 }) {
   return [
     currentUserProvider.overrideWithValue(null),
@@ -141,9 +170,10 @@ List<dynamic> _commonOverrides(
     ),
     projectToolsProvider.overrideWith((ref, id) async => tools),
     projectActivityProvider.overrideWith((ref, id) async => const []),
-    projectMembersProvider.overrideWith(
-      (ref, id) async => <(String id, String name, ProjectRole role)>[],
-    ),
+    projectMembersProvider.overrideWith((ref, id) async {
+      onMembersRead?.call();
+      return <(String id, String name, ProjectRole role)>[];
+    }),
     isOnlineProvider.overrideWithValue(true),
   ];
 }
@@ -154,9 +184,17 @@ Widget _app(
   Project? detail,
   bool detailScreen = false,
   List<ExternalTool> tools = const [],
+  VoidCallback? onMembersRead,
 }) {
   return ProviderScope(
-    overrides: [..._commonOverrides(actions, detail: detail, tools: tools)],
+    overrides: [
+      ..._commonOverrides(
+        actions,
+        detail: detail,
+        tools: tools,
+        onMembersRead: onMembersRead,
+      ),
+    ],
     child: MaterialApp(
       theme: theme,
       home: detailScreen
@@ -979,6 +1017,213 @@ void main() {
       ).readAsStringSync();
       expect(source, contains('ToolUrl.normalize(url)'));
       expect(source, contains('ValidationFailure'));
+    });
+  });
+
+  group('pestaña de personas en modo informativo', () {
+    const message =
+        'La gestión de personas estará disponible próximamente. Estamos '
+        'trabajando para que puedas invitar colaboradores y asignar permisos '
+        'dentro de tus proyectos';
+
+    Future<void> abrirPersonas(
+      WidgetTester tester,
+      _FakeProjectActions actions, {
+      required ThemeData theme,
+      Project? detail,
+      VoidCallback? onMembersRead,
+    }) async {
+      await tester.pumpWidget(
+        _app(
+          actions,
+          theme: theme,
+          detail: detail ?? _project(),
+          detailScreen: true,
+          onMembersRead: onMembersRead,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TabBar),
+          matching: find.text('Personas'),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Finder tabPersonas() => find.descendant(
+      of: find.byType(TabBar),
+      matching: find.text('Personas'),
+    );
+
+    testWidgets(
+      'conserva la pestaña, muestra el aviso exacto y no consulta miembros ni ofrece acciones',
+      (tester) async {
+        _setSize(tester, 1200);
+        var memberReads = 0;
+        final actions = _FakeProjectActions();
+        await abrirPersonas(
+          tester,
+          actions,
+          theme: AppTheme.light(),
+          onMembersRead: () {
+            memberReads++;
+            throw StateError('No debe consultarse projectMembersProvider');
+          },
+        );
+
+        expect(memberReads, 0);
+        expect(tabPersonas(), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(TabBarView),
+            matching: find.text('Personas'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(message), findsOneWidget);
+        expect(find.byIcon(Icons.groups_outlined), findsOneWidget);
+
+        for (final forbidden in [
+          'Invitar colaborador',
+          'Invitar a un proyecto',
+          'Añadir',
+          'Persona y rol',
+          'Buscar por nombre visible',
+        ]) {
+          expect(
+            find.text(forbidden),
+            findsNothing,
+            reason: 'Personas no debe mostrar "$forbidden"',
+          );
+        }
+        expect(find.textContaining('Rol:'), findsNothing);
+        expect(find.byIcon(Icons.person_add_alt_1_outlined), findsNothing);
+        expect(find.byIcon(Icons.person_outline), findsNothing);
+        expect(find.byType(DropdownButton<ProjectRole>), findsNothing);
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.byType(LinearProgressIndicator), findsNothing);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(actions.addedMembers, isEmpty);
+        expect(actions.roleChanges, isEmpty);
+        expect(actions.removedMembers, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'se adapta a móvil y escritorio en claro y oscuro sin desbordes',
+      (tester) async {
+        for (final caso in [
+          (width: 390.0, theme: AppTheme.light(), palette: AppColors.light),
+          (width: 390.0, theme: AppTheme.dark(), palette: AppColors.dark),
+          (width: 1200.0, theme: AppTheme.light(), palette: AppColors.light),
+          (width: 1200.0, theme: AppTheme.dark(), palette: AppColors.dark),
+        ]) {
+          _setSize(tester, caso.width);
+          var memberReads = 0;
+          final actions = _FakeProjectActions();
+          await abrirPersonas(
+            tester,
+            actions,
+            theme: caso.theme,
+            onMembersRead: () => memberReads++,
+          );
+
+          expect(memberReads, 0);
+          expect(tabPersonas(), findsOneWidget);
+          expect(find.text(message), findsOneWidget);
+          expect(tester.takeException(), isNull);
+
+          final messageRect = tester.getRect(find.text(message));
+          expect(messageRect.left, greaterThanOrEqualTo(0));
+          expect(messageRect.right, lessThanOrEqualTo(caso.width));
+          expect(
+            (messageRect.left - (caso.width - messageRect.right)).abs(),
+            lessThanOrEqualTo(1.5),
+            reason: 'el mensaje debe quedar centrado a ${caso.width}px',
+          );
+          for (final tab in [
+            'Tareas',
+            'Personas',
+            'Herramientas',
+            'Actividad',
+          ]) {
+            expect(
+              find.descendant(
+                of: find.byType(TabBar),
+                matching: find.text(tab),
+              ),
+              findsOneWidget,
+            );
+          }
+
+          final iconBox = tester
+              .widgetList<Container>(
+                find.ancestor(
+                  of: find.byIcon(Icons.groups_outlined),
+                  matching: find.byType(Container),
+                ),
+              )
+              .firstWhere(
+                (container) =>
+                    container.constraints?.maxWidth == 56 &&
+                    container.constraints?.maxHeight == 56,
+              );
+          final decoration = iconBox.decoration! as BoxDecoration;
+          expect(decoration.color, caso.palette.surfaceMuted);
+        }
+      },
+    );
+
+    testWidgets('el resto de pestañas del proyecto sigue funcionando', (
+      tester,
+    ) async {
+      _setSize(tester, 1200);
+      var memberReads = 0;
+      final actions = _FakeProjectActions();
+      await abrirPersonas(
+        tester,
+        actions,
+        theme: AppTheme.light(),
+        onMembersRead: () => memberReads++,
+      );
+      expect(find.text(message), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(of: find.byType(TabBar), matching: find.text('Tareas')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Sin tareas'), findsOneWidget);
+      expect(find.text(message), findsNothing);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TabBar),
+          matching: find.text('Herramientas'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Sin herramientas'), findsOneWidget);
+      expect(find.text('Añadir herramienta'), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(TabBar),
+          matching: find.text('Actividad'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Sin actividad'), findsOneWidget);
+
+      await tester.tap(tabPersonas());
+      await tester.pumpAndSettle();
+      expect(find.text(message), findsOneWidget);
+      expect(memberReads, 0);
+      expect(actions.addedMembers, isEmpty);
+      expect(actions.roleChanges, isEmpty);
+      expect(tester.takeException(), isNull);
     });
   });
 }

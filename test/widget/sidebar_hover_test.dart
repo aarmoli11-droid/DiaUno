@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -169,6 +170,57 @@ BoxDecoration _surfaceDecoration(WidgetTester tester, String key) {
   return widget.decoration! as BoxDecoration;
 }
 
+Color _borderColor(BoxDecoration decoration) =>
+    (decoration.border! as Border).top.color;
+
+List<BoxShadow> _shadows(BoxDecoration decoration) =>
+    decoration.boxShadow ?? const <BoxShadow>[];
+
+void _expectSingleVisualLayer(WidgetTester tester, String itemKey) {
+  final ink = tester.widget<InkWell>(find.byKey(ValueKey(itemKey)));
+  expect(ink.hoverColor, Colors.transparent);
+  expect(ink.focusColor, Colors.transparent);
+  expect(ink.splashColor, Colors.transparent);
+  expect(ink.highlightColor, Colors.transparent);
+  expect(ink.splashFactory, same(NoSplash.splashFactory));
+  expect(
+    find.descendant(
+      of: find.byKey(ValueKey(itemKey)),
+      matching: find.byType(ListTile),
+    ),
+    findsNothing,
+  );
+  final material = tester.widget<Material>(
+    find
+        .ancestor(
+          of: find.byKey(ValueKey(itemKey)),
+          matching: find.byType(Material),
+        )
+        .first,
+  );
+  expect(material.color, Colors.transparent);
+}
+
+FocusNode _focusNodeOf(WidgetTester tester, String itemKey) {
+  final label = find
+      .descendant(
+        of: find.byKey(ValueKey(itemKey)),
+        matching: find.byType(Text),
+      )
+      .first;
+  return Focus.of(tester.element(label));
+}
+
+bool _semanticsSelected(WidgetTester tester, String itemKey) {
+  final semantics = tester.widgetList<Semantics>(
+    find.descendant(
+      of: find.byKey(ValueKey(itemKey)),
+      matching: find.byType(Semantics),
+    ),
+  );
+  return semantics.any((widget) => widget.properties.selected == true);
+}
+
 void main() {
   setUpAll(() async {
     await initializeDateFormatting();
@@ -180,36 +232,61 @@ void main() {
     (tester) async {
       await _pumpShell(tester, size: const Size(1280, 900));
       final p = AppColors.light;
-      final surface = find.byKey(const ValueKey('sidebar-surface-projects'));
-      expect(surface, findsOneWidget);
+      final surfaceFinder = find.byKey(
+        const ValueKey('sidebar-surface-projects'),
+      );
+      final itemFinder = find.byKey(const ValueKey('sidebar-item-projects'));
+      expect(surfaceFinder, findsOneWidget);
 
-      final animated = tester.widget<AnimatedContainer>(surface);
+      final animated = tester.widget<AnimatedContainer>(surfaceFinder);
       expect(animated.duration, const Duration(milliseconds: 140));
       expect(animated.curve, Curves.easeOut);
+      expect(animated.constraints, isNull);
+      expect(animated.padding, isNull);
+      expect(animated.margin, isNull);
+      expect(animated.transform, isNull);
+      _expectSingleVisualLayer(tester, 'sidebar-item-projects');
 
       final idle = _surfaceDecoration(tester, 'sidebar-surface-projects');
       expect(idle.color, Colors.transparent);
-      expect(idle.boxShadow, isEmpty);
+      expect(_borderColor(idle), Colors.transparent);
+      expect(_shadows(idle), isEmpty);
+
+      final iconFinder = find.descendant(
+        of: itemFinder,
+        matching: find.byType(Icon),
+      );
+      final textFinder = find.descendant(
+        of: itemFinder,
+        matching: find.byType(Text),
+      );
+      final iconColor = tester.widget<Icon>(iconFinder).color;
+      final textColor = tester.widget<Text>(textFinder).style?.color;
+      expect(iconColor, p.textSecondary);
+      expect(textColor, p.text);
+      final rectBefore = tester.getRect(surfaceFinder);
 
       final mouse = await _startMouse(tester);
-      await _moveMouse(
-        tester,
-        mouse,
-        tester.getCenter(find.byKey(const ValueKey('sidebar-item-projects'))),
-      );
+      await _moveMouse(tester, mouse, tester.getCenter(itemFinder));
 
       final hovered = _surfaceDecoration(tester, 'sidebar-surface-projects');
       expect(hovered.color, p.surfaceMuted);
-      expect(hovered.boxShadow, hasLength(1));
-      expect(hovered.boxShadow!.single.color, p.scrim.withValues(alpha: 0.12));
-      expect(hovered.boxShadow!.single.blurRadius, 10);
-      expect(hovered.boxShadow!.single.offset, const Offset(0, 2));
+      expect(hovered.color, isNot(p.background));
+      expect(hovered.color, isNot(p.surface));
+      expect(_borderColor(hovered), Colors.transparent);
+      expect(_shadows(hovered), isEmpty);
+      expect(tester.getRect(surfaceFinder), rectBefore);
+      expect(tester.getSize(surfaceFinder), rectBefore.size);
+      expect(tester.widget<Icon>(iconFinder).color, iconColor);
+      expect(tester.widget<Text>(textFinder).style?.color, textColor);
 
       await _moveMouse(tester, mouse, const Offset(1100, 600));
 
       final exited = _surfaceDecoration(tester, 'sidebar-surface-projects');
       expect(exited.color, Colors.transparent);
-      expect(exited.boxShadow, isEmpty);
+      expect(_borderColor(exited), Colors.transparent);
+      expect(_shadows(exited), isEmpty);
+      expect(tester.getRect(surfaceFinder), rectBefore);
     },
   );
 
@@ -218,60 +295,78 @@ void main() {
     (tester) async {
       await _pumpShell(tester, size: const Size(1280, 900));
       final p = AppColors.light;
+      final homeSurface = find.byKey(const ValueKey('sidebar-surface-home'));
+      final homeItem = find.byKey(const ValueKey('sidebar-item-home'));
+      final projectsItem = find.byKey(const ValueKey('sidebar-item-projects'));
 
-      expect(
-        tester
-            .widget<ListTile>(find.byKey(const ValueKey('sidebar-item-home')))
-            .selected,
-        isTrue,
-      );
+      expect(_semanticsSelected(tester, 'sidebar-item-home'), isTrue);
+      expect(_semanticsSelected(tester, 'sidebar-item-projects'), isFalse);
+      _expectSingleVisualLayer(tester, 'sidebar-item-home');
+      _expectSingleVisualLayer(tester, 'sidebar-item-projects');
+
       final selected = _surfaceDecoration(tester, 'sidebar-surface-home');
       expect(selected.color, p.primary.withValues(alpha: 0.12));
-      expect(
-        (selected.border! as Border).top.color,
-        p.primary.withValues(alpha: 0.28),
-      );
-      expect(selected.boxShadow, isEmpty);
+      expect(_borderColor(selected), p.primary.withValues(alpha: 0.28));
+      expect(_shadows(selected), isEmpty);
+      final selectedRect = tester.getRect(homeSurface);
+      final selectedIcon = tester
+          .widget<Icon>(
+            find.descendant(of: homeItem, matching: find.byType(Icon)),
+          )
+          .color;
+      final selectedText = tester
+          .widget<Text>(
+            find.descendant(of: homeItem, matching: find.byType(Text)),
+          )
+          .style
+          ?.color;
+      expect(selectedIcon, p.primary);
+      expect(selectedText, p.primary);
 
       final mouse = await _startMouse(tester);
-      await _moveMouse(
-        tester,
-        mouse,
-        tester.getCenter(find.byKey(const ValueKey('sidebar-item-home'))),
-      );
+      await _moveMouse(tester, mouse, tester.getCenter(homeItem));
       final selectedHovered = _surfaceDecoration(
         tester,
         'sidebar-surface-home',
       );
       expect(selectedHovered.color, p.primary.withValues(alpha: 0.12));
-      expect(selectedHovered.boxShadow, isEmpty);
-
-      await _moveMouse(
-        tester,
-        mouse,
-        tester.getCenter(find.byKey(const ValueKey('sidebar-item-projects'))),
+      expect(_borderColor(selectedHovered), p.primary.withValues(alpha: 0.28));
+      expect(_shadows(selectedHovered), isEmpty);
+      expect(tester.getRect(homeSurface), selectedRect);
+      expect(
+        tester
+            .widget<Icon>(
+              find.descendant(of: homeItem, matching: find.byType(Icon)),
+            )
+            .color,
+        selectedIcon,
       );
+
+      await _moveMouse(tester, mouse, tester.getCenter(projectsItem));
       final hovered = _surfaceDecoration(tester, 'sidebar-surface-projects');
       expect(hovered.color, p.surfaceMuted);
-      expect(hovered.boxShadow, hasLength(1));
+      expect(_borderColor(hovered), Colors.transparent);
+      expect(_shadows(hovered), isEmpty);
       expect(
         hovered.color,
         isNot(selectedHovered.color),
         reason: 'selección y hover deben distinguirse visualmente',
       );
+      expect(_semanticsSelected(tester, 'sidebar-item-projects'), isFalse);
+      expect(_semanticsSelected(tester, 'sidebar-item-home'), isTrue);
       expect(
-        tester
-            .widget<ListTile>(
-              find.byKey(const ValueKey('sidebar-item-projects')),
-            )
-            .selected,
-        isFalse,
+        _shadows(_surfaceDecoration(tester, 'sidebar-surface-home')),
+        isEmpty,
+      );
+
+      await _moveMouse(tester, mouse, const Offset(1100, 600));
+      expect(
+        _surfaceDecoration(tester, 'sidebar-surface-projects').color,
+        Colors.transparent,
       );
       expect(
-        tester
-            .widget<ListTile>(find.byKey(const ValueKey('sidebar-item-home')))
-            .selected,
-        isTrue,
+        _surfaceDecoration(tester, 'sidebar-surface-home').color,
+        p.primary.withValues(alpha: 0.12),
       );
     },
   );
@@ -286,36 +381,156 @@ void main() {
     );
     final p = AppColors.dark;
     expect(p.surfaceMuted, isNot(AppColors.light.surfaceMuted));
+    expect(p.surfaceMuted, isNot(p.background));
 
     final selected = _surfaceDecoration(tester, 'sidebar-surface-home');
     expect(selected.color, p.primary.withValues(alpha: 0.12));
-    expect(
-      (selected.border! as Border).top.color,
-      p.primary.withValues(alpha: 0.28),
-    );
+    expect(_borderColor(selected), p.primary.withValues(alpha: 0.28));
+    expect(_shadows(selected), isEmpty);
 
     final mouse = await _startMouse(tester);
-    await _moveMouse(
-      tester,
-      mouse,
-      tester.getCenter(find.byKey(const ValueKey('utility-item-time'))),
+    final timeItem = find.byKey(const ValueKey('utility-item-time'));
+    _expectSingleVisualLayer(tester, 'utility-item-time');
+    final timeIcon = tester
+        .widget<Icon>(
+          find.descendant(of: timeItem, matching: find.byType(Icon)),
+        )
+        .color;
+    final timeText = tester
+        .widget<Text>(
+          find.descendant(of: timeItem, matching: find.byType(Text)),
+        )
+        .style
+        ?.color;
+    expect(timeIcon, p.textSecondary);
+    expect(timeText, p.textSecondary);
+    final timeRect = tester.getRect(
+      find.byKey(const ValueKey('utility-surface-time')),
     );
+
+    await _moveMouse(tester, mouse, tester.getCenter(timeItem));
     final hovered = _surfaceDecoration(tester, 'utility-surface-time');
     expect(hovered.color, p.surfaceMuted);
-    expect(hovered.boxShadow, hasLength(1));
-    expect(hovered.boxShadow!.single.color, p.scrim.withValues(alpha: 0.12));
+    expect(_borderColor(hovered), Colors.transparent);
+    expect(_shadows(hovered), isEmpty);
+    expect(
+      tester.getRect(find.byKey(const ValueKey('utility-surface-time'))),
+      timeRect,
+    );
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(of: timeItem, matching: find.byType(Icon)),
+          )
+          .color,
+      timeIcon,
+    );
+    expect(
+      tester
+          .widget<Text>(
+            find.descendant(of: timeItem, matching: find.byType(Text)),
+          )
+          .style
+          ?.color,
+      timeText,
+    );
 
-    // Las utilidades restantes existen y salen del hover al retirar el ratón.
+    // Las utilidades restantes existen sin sombras ni capas adicionales.
     for (final id in ['search', 'notifications', 'settings']) {
       expect(find.byKey(ValueKey('utility-surface-$id')), findsOneWidget);
       expect(find.byKey(ValueKey('utility-item-$id')), findsOneWidget);
+      _expectSingleVisualLayer(tester, 'utility-item-$id');
+      expect(
+        _shadows(_surfaceDecoration(tester, 'utility-surface-$id')),
+        isEmpty,
+      );
     }
     await _moveMouse(tester, mouse, const Offset(1100, 600));
     expect(
       _surfaceDecoration(tester, 'utility-surface-time').color,
       Colors.transparent,
     );
+    expect(
+      _surfaceDecoration(tester, 'utility-surface-time').color,
+      isNot(p.surfaceMuted),
+    );
   });
+
+  testWidgets(
+    'el foco de teclado se comunica con el borde y no añade relleno',
+    (tester) async {
+      await _pumpShell(tester, size: const Size(1280, 900));
+      final p = AppColors.light;
+      final projectsSurface = find.byKey(
+        const ValueKey('sidebar-surface-projects'),
+      );
+      final homeSurface = find.byKey(const ValueKey('sidebar-surface-home'));
+      final projectsRect = tester.getRect(projectsSurface);
+      final homeRect = tester.getRect(homeSurface);
+
+      final projectsNode = _focusNodeOf(tester, 'sidebar-item-projects');
+      projectsNode.requestFocus();
+      await tester.pumpAndSettle();
+      expect(projectsNode.hasFocus, isTrue);
+      _expectSingleVisualLayer(tester, 'sidebar-item-projects');
+
+      final focused = _surfaceDecoration(tester, 'sidebar-surface-projects');
+      expect(focused.color, Colors.transparent);
+      expect(
+        _borderColor(focused),
+        p.primary.withValues(alpha: 0.6),
+        reason: 'el foco visible usa el borde primario',
+      );
+      expect(_shadows(focused), isEmpty);
+      expect(tester.getRect(projectsSurface), projectsRect);
+
+      final homeNode = _focusNodeOf(tester, 'sidebar-item-home');
+      homeNode.requestFocus();
+      await tester.pumpAndSettle();
+      expect(homeNode.hasFocus, isTrue);
+      expect(projectsNode.hasFocus, isFalse);
+      final selectedFocused = _surfaceDecoration(
+        tester,
+        'sidebar-surface-home',
+      );
+      expect(selectedFocused.color, p.primary.withValues(alpha: 0.12));
+      expect(_borderColor(selectedFocused), p.primary);
+      expect(_shadows(selectedFocused), isEmpty);
+      expect(tester.getRect(homeSurface), homeRect);
+      expect(
+        _surfaceDecoration(tester, 'sidebar-surface-projects').color,
+        Colors.transparent,
+      );
+      expect(
+        _borderColor(_surfaceDecoration(tester, 'sidebar-surface-projects')),
+        Colors.transparent,
+      );
+
+      // Tab avanza al siguiente elemento del menú y mueve el foco visible.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(projectsNode.hasFocus, isTrue);
+      expect(
+        _borderColor(_surfaceDecoration(tester, 'sidebar-surface-projects')),
+        p.primary.withValues(alpha: 0.6),
+      );
+      expect(
+        _borderColor(_surfaceDecoration(tester, 'sidebar-surface-home')),
+        p.primary.withValues(alpha: 0.28),
+      );
+
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      expect(
+        _borderColor(_surfaceDecoration(tester, 'sidebar-surface-projects')),
+        Colors.transparent,
+      );
+      expect(
+        _borderColor(_surfaceDecoration(tester, 'sidebar-surface-home')),
+        p.primary.withValues(alpha: 0.28),
+      );
+    },
+  );
 
   testWidgets('el hover no intercepta la navegación normal del menú lateral', (
     tester,
@@ -334,38 +549,65 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(shell.router.state.uri.path, '/projects');
-    expect(
-      tester
-          .widget<ListTile>(find.byKey(const ValueKey('sidebar-item-projects')))
-          .selected,
-      isTrue,
+    expect(_semanticsSelected(tester, 'sidebar-item-projects'), isTrue);
+    expect(_semanticsSelected(tester, 'sidebar-item-home'), isFalse);
+    final projectsSelected = _surfaceDecoration(
+      tester,
+      'sidebar-surface-projects',
     );
     expect(
-      tester
-          .widget<ListTile>(find.byKey(const ValueKey('sidebar-item-home')))
-          .selected,
-      isFalse,
-    );
-    expect(
-      _surfaceDecoration(tester, 'sidebar-surface-projects').color,
+      projectsSelected.color,
       AppColors.light.primary.withValues(alpha: 0.12),
+    );
+    expect(
+      _borderColor(projectsSelected),
+      AppColors.light.primary.withValues(alpha: 0.28),
+    );
+    expect(_shadows(projectsSelected), isEmpty);
+    expect(
+      _surfaceDecoration(tester, 'sidebar-surface-home').color,
+      Colors.transparent,
     );
 
     await tester.tap(find.byKey(const ValueKey('sidebar-item-home')));
     await tester.pumpAndSettle();
     expect(shell.router.state.uri.path, '/home');
+    expect(_semanticsSelected(tester, 'sidebar-item-home'), isTrue);
     expect(
-      tester
-          .widget<ListTile>(find.byKey(const ValueKey('sidebar-item-home')))
-          .selected,
-      isTrue,
+      _surfaceDecoration(tester, 'sidebar-surface-home').color,
+      AppColors.light.primary.withValues(alpha: 0.12),
     );
+    expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'el acceso lateral a Tiempo conserva la ruta y muestra el mantenimiento',
+    (tester) async {
+      final shell = await _pumpShell(tester, size: const Size(1280, 900));
+
+      await tester.tap(find.byKey(const ValueKey('utility-item-time')));
+      await tester.pumpAndSettle();
+
+      expect(shell.router.state.uri.path, '/time');
+      expect(find.text('Tiempo'), findsOneWidget);
+      expect(find.text('Temporizador'), findsOneWidget);
+      expect(
+        find.text(
+          'El temporizador está temporalmente en mantenimiento. Estamos '
+          'trabajando en esta funcionalidad para ofrecerte una mejor experiencia',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(FilledButton), findsNothing);
+      expect(find.byType(OutlinedButton), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('en móvil no se muestra el menú lateral con hover', (
     tester,
   ) async {
-    await _pumpShell(tester, size: const Size(390, 844));
+    final shell = await _pumpShell(tester, size: const Size(390, 844));
 
     expect(find.byKey(const ValueKey('mobile-nav-bar')), findsOneWidget);
     expect(find.byKey(const ValueKey('sidebar-surface-home')), findsNothing);
@@ -380,5 +622,38 @@ void main() {
       find.byKey(const ValueKey('sidebar-item-agenda')).evaluate().length,
       1,
     );
+
+    // En el Drawer también hay una sola superficie y desaparece al salir.
+    final timeItem = find.byKey(const ValueKey('sidebar-item-time'));
+    await tester.ensureVisible(timeItem);
+    await tester.pumpAndSettle();
+    _expectSingleVisualLayer(tester, 'sidebar-item-time');
+    final surfaceFinder = find.byKey(const ValueKey('sidebar-surface-time'));
+    final idleRect = tester.getRect(surfaceFinder);
+    final idle = _surfaceDecoration(tester, 'sidebar-surface-time');
+    expect(idle.color, Colors.transparent);
+    expect(_shadows(idle), isEmpty);
+
+    final mouse = await _startMouse(tester);
+    await _moveMouse(tester, mouse, tester.getCenter(timeItem));
+    final hovered = _surfaceDecoration(tester, 'sidebar-surface-time');
+    expect(hovered.color, AppColors.light.surfaceMuted);
+    expect(_borderColor(hovered), Colors.transparent);
+    expect(_shadows(hovered), isEmpty);
+    expect(tester.getRect(surfaceFinder), idleRect);
+
+    await _moveMouse(tester, mouse, const Offset(4, 300));
+    expect(
+      _surfaceDecoration(tester, 'sidebar-surface-time').color,
+      Colors.transparent,
+    );
+    expect(tester.takeException(), isNull);
+
+    // El Drawer conserva el acceso a Tiempo en mantenimiento.
+    await tester.tap(timeItem);
+    await tester.pumpAndSettle();
+    expect(shell.router.state.uri.path, '/time');
+    expect(find.text('Temporizador'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

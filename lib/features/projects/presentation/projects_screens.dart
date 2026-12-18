@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -412,7 +410,7 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
             body: TabBarView(
               children: [
                 _ProjectTasks(project: project),
-                _MembersTab(project: project),
+                const _MembersTab(),
                 _ToolsTab(project: project),
                 _ActivityTab(project: project),
               ],
@@ -532,276 +530,25 @@ class _ProjectTasks extends ConsumerWidget {
   }
 }
 
-class _MembersTab extends ConsumerWidget {
-  const _MembersTab({required this.project});
-
-  final Project project;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final members = ref.watch(projectMembersProvider(project.id));
-    final canManage =
-        project.myRole?.canEdit ??
-        project.ownerId == ref.watch(currentUserProvider)?.id;
-    return AsyncView(
-      value: members,
-      onRetry: () => ref.invalidate(projectMembersProvider(project.id)),
-      skeleton: const SkeletonList(
-        itemCount: 4,
-        padding: EdgeInsets.all(AppSpacing.lg),
-      ),
-      builder: (context, list) => ListView(
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        children: [
-          ...list.map(
-            (m) => ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const CircleAvatar(
-                child: Icon(Icons.person_outline, size: 18),
-              ),
-              title: Text(m.$2, style: Theme.of(context).textTheme.bodyMedium),
-              subtitle: Text('Rol: ${m.$3.name}'),
-              trailing: canManage && m.$3 != ProjectRole.owner
-                  ? DropdownButton<ProjectRole>(
-                      value: m.$3,
-                      items: ProjectRole.values
-                          .where((r) => r != ProjectRole.owner)
-                          .map(
-                            (r) =>
-                                DropdownMenuItem(value: r, child: Text(r.name)),
-                          )
-                          .toList(),
-                      onChanged: (value) async {
-                        if (value == null) return;
-                        try {
-                          await ref
-                              .read(projectActionsProvider.notifier)
-                              .setMemberRole(project.id, m.$1, value);
-                        } catch (e) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  'No se pudo cambiar el rol: '
-                                  '${_safeError(e)}',
-                                ),
-                              ),
-                            );
-                          }
-                        }
-                      },
-                    )
-                  : StatusChip(label: m.$3.name, tone: StateTone.accent),
-            ),
-          ),
-          if (canManage) ...[
-            const SizedBox(height: AppSpacing.lg),
-            OutlinedButton.icon(
-              onPressed: () => _invite(context, project.id),
-              icon: const Icon(Icons.person_add_alt_1_outlined),
-              label: const Text('Invitar colaborador'),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-Future<void> _invite(BuildContext context, String projectId) {
-  return showDialog<void>(
-    context: context,
-    builder: (_) => _InviteDialog(projectId: projectId),
-  );
-}
-
-/// Diálogo de invitación con estado propio: controlador liberado al cerrar,
-/// búsqueda con espera corta y descarte de respuestas antiguas.
-class _InviteDialog extends ConsumerStatefulWidget {
-  const _InviteDialog({required this.projectId});
-
-  final String projectId;
-
-  @override
-  ConsumerState<_InviteDialog> createState() => _InviteDialogState();
-}
-
-class _InviteDialogState extends ConsumerState<_InviteDialog> {
-  final _query = TextEditingController();
-  Timer? _debounce;
-  int _searchSeq = 0;
-  List<(String id, String name)> _results = [];
-  (String, ProjectRole)? _selected;
-  bool _searching = false;
-  bool _saving = false;
-  String? _searchError;
-  String? _error;
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _query.dispose();
-    super.dispose();
-  }
-
-  void _onQueryChanged(String _) {
-    _debounce?.cancel();
-    final query = _query.text.trim();
-    _searchSeq++;
-    if (query.length < 2) {
-      setState(() {
-        _results = [];
-        _selected = null;
-        _searching = false;
-        _searchError = null;
-      });
-      return;
-    }
-    _debounce = Timer(const Duration(milliseconds: 300), () {
-      if (mounted) _search(query);
-    });
-  }
-
-  Future<void> _search(String rawQuery) async {
-    final query = rawQuery.trim();
-    if (query.length < 2) return;
-    final seq = ++_searchSeq;
-    setState(() {
-      _searching = true;
-      _searchError = null;
-      _error = null;
-    });
-    try {
-      final found = await ref
-          .read(projectExtrasRepositoryProvider)
-          .searchProfiles(query);
-      if (!mounted || seq != _searchSeq) return;
-      setState(() {
-        _results = found;
-        _searching = false;
-        if (_selected != null && !found.any((p) => p.$1 == _selected!.$1)) {
-          _selected = null;
-        }
-      });
-    } catch (e) {
-      if (!mounted || seq != _searchSeq) return;
-      setState(() {
-        _results = [];
-        _selected = null;
-        _searching = false;
-        _searchError = _safeError(e);
-      });
-    }
-  }
-
-  Future<void> _submit() async {
-    final selected = _selected;
-    if (selected == null || _saving) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      await ref
-          .read(projectActionsProvider.notifier)
-          .addMember(widget.projectId, selected.$1, selected.$2);
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) setState(() => _error = _safeError(e));
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
+/// Pestaña de personas: estado informativo mientras se habilita la gestión
+/// de miembros. No consulta repositorios ni ofrece acciones de invitación.
+class _MembersTab extends StatelessWidget {
+  const _MembersTab();
 
   @override
   Widget build(BuildContext context) {
-    final selected = _selected;
-    final validSelection =
-        selected != null && _results.any((p) => p.$1 == selected.$1);
-    return AlertDialog(
-      title: const ProjectDialogTitle(text: 'Invitar a un proyecto'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: _query,
-              decoration: const InputDecoration(
-                labelText: 'Buscar por nombre visible',
-                prefixIcon: Icon(Icons.search),
-              ),
-              onChanged: _onQueryChanged,
-            ),
-            if (_searching)
-              const Padding(
-                padding: EdgeInsets.only(top: AppSpacing.sm),
-                child: LinearProgressIndicator(),
-              ),
-            if (_searchError != null)
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.sm),
-                child: Text(
-                  _searchError!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: paletteFor(context).error,
-                  ),
-                ),
-              ),
-            const SizedBox(height: AppSpacing.md),
-            if (_results.isNotEmpty)
-              DropdownButtonFormField<(String, ProjectRole)>(
-                key: ValueKey(
-                  'invite-picker-${validSelection ? selected.$1 : 'none'}-'
-                  '${_results.map((p) => p.$1).join(',')}',
-                ),
-                initialValue: validSelection ? selected : null,
-                decoration: const InputDecoration(labelText: 'Persona y rol'),
-                items: [
-                  for (final person in _results)
-                    for (final role in [
-                      ProjectRole.admin,
-                      ProjectRole.collaborator,
-                      ProjectRole.viewer,
-                    ])
-                      DropdownMenuItem(
-                        value: (person.$1, role),
-                        child: Text('${person.$2} · ${role.name}'),
-                      ),
-                ],
-                onChanged: (v) => setState(() {
-                  _selected = v;
-                  _error = null;
-                }),
-              ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.md),
-                child: Text(
-                  _error!,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: paletteFor(context).error,
-                  ),
-                ),
-              ),
-          ],
+    return const SingleChildScrollView(
+      padding: EdgeInsets.all(AppSpacing.lg),
+      child: Center(
+        child: EmptyState(
+          icon: Icons.groups_outlined,
+          title: 'Personas',
+          message:
+              'La gestión de personas estará disponible próximamente. '
+              'Estamos trabajando para que puedas invitar colaboradores y '
+              'asignar permisos dentro de tus proyectos',
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          onPressed: !validSelection || _saving ? null : _submit,
-          child: _saving
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Text('Añadir'),
-        ),
-      ],
     );
   }
 }

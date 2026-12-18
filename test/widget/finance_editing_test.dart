@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:diauno/core/errors/app_failure.dart';
 import 'package:diauno/core/theme/app_theme.dart';
+import 'package:diauno/core/theme/tokens.dart';
 import 'package:diauno/core/utils/date_x.dart';
 import 'package:diauno/core/utils/money_x.dart';
 import 'package:diauno/features/auth/application/auth_controller.dart';
@@ -1313,4 +1314,465 @@ void main() {
       tester.view.devicePixelRatio = 1;
     },
   );
+
+  group('filtro temporal de finanzas', () {
+    const opciones = <(FinancePeriod, String, String)>[
+      (FinancePeriod.day, 'Día', 'day'),
+      (FinancePeriod.week, 'Semana', 'week'),
+      (FinancePeriod.month, 'Mes', 'month'),
+      (FinancePeriod.year, 'Año', 'year'),
+    ];
+
+    BoxDecoration periodDecoration(WidgetTester tester, String name) {
+      final widget = tester.widget<AnimatedContainer>(
+        find.byKey(ValueKey('finance-period-$name')),
+      );
+      return widget.decoration! as BoxDecoration;
+    }
+
+    Color borderColor(BoxDecoration decoration) =>
+        (decoration.border! as Border).top.color;
+
+    void expectSelectedCheck(String? activeName) {
+      for (final (_, _, name) in opciones) {
+        final check = find.byKey(ValueKey('finance-period-check-$name'));
+        if (name == activeName) {
+          expect(check, findsOneWidget, reason: 'check activo en $name');
+        } else {
+          expect(check, findsNothing, reason: 'sin check en $name');
+        }
+        expect(
+          find.byKey(ValueKey('finance-period-check-slot-$name')),
+          findsOneWidget,
+          reason: 'el hueco del check está reservado en $name',
+        );
+      }
+    }
+
+    testWidgets(
+      'muestra las cuatro opciones con el hueco del check reservado y solo marca la activa',
+      (tester) async {
+        final repo = _FinanceFake();
+        await _pumpFinance(tester, repo);
+        final p = AppColors.light;
+
+        for (final (_, label, name) in opciones) {
+          final option = find.byKey(ValueKey('finance-period-$name'));
+          expect(option, findsOneWidget);
+          expect(find.text(label), findsOneWidget);
+          final animated = tester.widget<AnimatedContainer>(option);
+          expect(animated.duration, const Duration(milliseconds: 140));
+          expect(animated.curve, Curves.easeOut);
+          expect(tester.getSize(option).height, 44);
+          expect(
+            tester.getSize(
+              find.byKey(ValueKey('finance-period-check-slot-$name')),
+            ),
+            const Size(16, 16),
+          );
+          expect(
+            find.descendant(of: option, matching: find.byType(InkWell)),
+            findsOneWidget,
+          );
+          final ink = tester.widget<InkWell>(
+            find.descendant(of: option, matching: find.byType(InkWell)),
+          );
+          expect(ink.hoverColor, Colors.transparent);
+          expect(ink.focusColor, Colors.transparent);
+          expect(ink.splashColor, Colors.transparent);
+          expect(ink.highlightColor, Colors.transparent);
+          expect(ink.splashFactory, same(NoSplash.splashFactory));
+        }
+        expectSelectedCheck('month');
+
+        final active = periodDecoration(tester, 'month');
+        expect(active.color, p.primary.withValues(alpha: 0.12));
+        expect(borderColor(active), p.primary.withValues(alpha: 0.28));
+        expect(active.boxShadow ?? const <BoxShadow>[], isEmpty);
+        final inactive = periodDecoration(tester, 'day');
+        expect(inactive.color, p.surface);
+        expect(borderColor(inactive), p.border);
+        expect(inactive.boxShadow ?? const <BoxShadow>[], isEmpty);
+
+        final rectsBefore = <String, Rect>{
+          for (final (_, _, name) in opciones) ...{
+            'button-$name': tester.getRect(
+              find.byKey(ValueKey('finance-period-$name')),
+            ),
+            'slot-$name': tester.getRect(
+              find.byKey(ValueKey('finance-period-check-slot-$name')),
+            ),
+          },
+          for (final (_, label, _) in opciones)
+            'label-$label': tester.getRect(find.text(label)),
+        };
+
+        await tester.tap(find.byKey(const ValueKey('finance-period-day')));
+        await tester.pumpAndSettle();
+
+        expectSelectedCheck('day');
+        final nowActive = periodDecoration(tester, 'day');
+        expect(nowActive.color, p.primary.withValues(alpha: 0.12));
+        expect(borderColor(nowActive), p.primary.withValues(alpha: 0.28));
+        expect(periodDecoration(tester, 'month').color, p.surface);
+        expect(
+          tester
+              .widget<Icon>(
+                find.byKey(const ValueKey('finance-period-check-day')),
+              )
+              .color,
+          p.primary,
+        );
+
+        for (final (_, _, name) in opciones) {
+          expect(
+            tester.getRect(find.byKey(ValueKey('finance-period-$name'))),
+            rectsBefore['button-$name'],
+            reason: 'el tamaño y la posición de $name no deben cambiar',
+          );
+          expect(
+            tester.getRect(
+              find.byKey(ValueKey('finance-period-check-slot-$name')),
+            ),
+            rectsBefore['slot-$name'],
+            reason: 'el hueco del check de $name debe ser estable',
+          );
+        }
+        for (final (_, label, _) in opciones) {
+          expect(
+            tester.getRect(find.text(label)),
+            rectsBefore['label-$label'],
+            reason: 'el texto $label no debe desplazarse',
+          );
+        }
+        expect(repo.transactionReads, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Día, Semana, Mes y Año filtran los movimientos reales sin repetir consultas',
+      (tester) async {
+        final today = _today;
+        final transactions = [
+          _transaction(id: 'tx-hoy', description: 'Hoy', occurredOn: today),
+          _transaction(
+            id: 'tx-ayer',
+            description: 'Ayer',
+            occurredOn: today.addDays(-1),
+          ),
+          _transaction(
+            id: 'tx-mes-actual',
+            description: 'Inicio de mes',
+            occurredOn: Date(today.year, today.month, 1),
+          ),
+          _transaction(
+            id: 'tx-mes-anterior',
+            description: 'Mes anterior',
+            occurredOn: Date(today.year, today.month, 1).addDays(-15),
+          ),
+          _transaction(
+            id: 'tx-ano-inicio',
+            description: 'Inicio de año',
+            occurredOn: Date(today.year, 1, 1),
+          ),
+          _transaction(
+            id: 'tx-ano-fin',
+            description: 'Fin de año',
+            occurredOn: Date(today.year, 12, 31),
+          ),
+          _transaction(
+            id: 'tx-ano-anterior',
+            description: 'Año anterior',
+            occurredOn: Date(today.year - 1, 12, 31),
+          ),
+          _transaction(
+            id: 'tx-ano-siguiente',
+            description: 'Año siguiente',
+            occurredOn: Date(today.year + 1, 1, 1),
+          ),
+        ];
+        final repo = _FinanceFake(transactions: transactions);
+        await _pumpFinance(tester, repo);
+
+        Set<String> expected(FinancePeriod period) => filterTransactions(
+          transactions,
+          period,
+          today: today,
+        ).map((t) => t.id).toSet();
+
+        void expectVisible(Set<String> ids, FinancePeriod period) {
+          for (final transaction in transactions) {
+            expect(
+              find.byKey(ValueKey('transaction-tile-${transaction.id}')),
+              ids.contains(transaction.id) ? findsOneWidget : findsNothing,
+              reason: 'periodo ${period.name}: ${transaction.id}',
+            );
+          }
+        }
+
+        // Por defecto se muestra el mes en curso.
+        expectSelectedCheck('month');
+        expectVisible(expected(FinancePeriod.month), FinancePeriod.month);
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-hoy')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-mes-anterior')),
+          findsNothing,
+        );
+        expect(repo.transactionReads, 1);
+
+        await tester.tap(find.byKey(const ValueKey('finance-period-day')));
+        await tester.pumpAndSettle();
+        expectSelectedCheck('day');
+        expectVisible(expected(FinancePeriod.day), FinancePeriod.day);
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-hoy')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-ayer')),
+          findsNothing,
+        );
+
+        await tester.tap(find.byKey(const ValueKey('finance-period-week')));
+        await tester.pumpAndSettle();
+        expectSelectedCheck('week');
+        expectVisible(expected(FinancePeriod.week), FinancePeriod.week);
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-mes-anterior')),
+          findsNothing,
+        );
+
+        await tester.tap(find.byKey(const ValueKey('finance-period-month')));
+        await tester.pumpAndSettle();
+        expectSelectedCheck('month');
+        expectVisible(expected(FinancePeriod.month), FinancePeriod.month);
+
+        await tester.tap(find.byKey(const ValueKey('finance-period-year')));
+        await tester.pumpAndSettle();
+        expectSelectedCheck('year');
+        expectVisible(expected(FinancePeriod.year), FinancePeriod.year);
+        expect(find.byType(DateRangePickerDialog), findsNothing);
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-ano-inicio')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-ano-fin')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-ano-anterior')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-ano-siguiente')),
+          findsNothing,
+        );
+        expect(repo.transactionReads, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Año filtra el año natural sin selector de fechas y conserva el periodo al cambiar',
+      (tester) async {
+        final today = _today;
+        final transactions = [
+          _transaction(
+            id: 'tx-inicio',
+            description: 'Inicio del año',
+            occurredOn: Date(today.year, 1, 1),
+          ),
+          _transaction(
+            id: 'tx-fin',
+            description: 'Fin del año',
+            occurredOn: Date(today.year, 12, 31),
+          ),
+          _transaction(
+            id: 'tx-anterior',
+            description: 'Año pasado',
+            occurredOn: Date(today.year - 1, 12, 31),
+          ),
+          _transaction(
+            id: 'tx-siguiente',
+            description: 'Año próximo',
+            occurredOn: Date(today.year + 1, 1, 1),
+          ),
+        ];
+        final repo = _FinanceFake(transactions: transactions);
+        await _pumpFinance(tester, repo);
+
+        await tester.tap(find.byKey(const ValueKey('finance-period-day')));
+        await tester.pumpAndSettle();
+        expectSelectedCheck('day');
+
+        await tester.tap(find.byKey(const ValueKey('finance-period-year')));
+        await tester.pumpAndSettle();
+        expect(find.byType(DateRangePickerDialog), findsNothing);
+        expectSelectedCheck('year');
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-inicio')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-fin')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-anterior')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-siguiente')),
+          findsNothing,
+        );
+        expect(repo.transactionReads, 1);
+
+        await tester.tap(find.byKey(const ValueKey('finance-period-week')));
+        await tester.pumpAndSettle();
+        expectSelectedCheck('week');
+        await tester.tap(find.byKey(const ValueKey('finance-period-year')));
+        await tester.pumpAndSettle();
+        expectSelectedCheck('year');
+        expect(
+          find.byKey(const ValueKey('transaction-tile-tx-fin')),
+          findsOneWidget,
+        );
+        expect(repo.transactionReads, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'se adapta sin desbordes ni desplazamientos de móvil a escritorio',
+      (tester) async {
+        for (final width in [320.0, 390.0, 768.0, 1200.0]) {
+          final repo = _FinanceFake();
+          await _pumpFinance(tester, repo, size: Size(width, 900));
+          expect(tester.takeException(), isNull, reason: 'ancho $width');
+
+          final selector = find.byKey(
+            const ValueKey('finance-period-selector'),
+          );
+          expect(selector, findsOneWidget);
+          expect(
+            find.descendant(
+              of: selector,
+              matching: find.byType(SingleChildScrollView),
+            ),
+            findsNothing,
+            reason: 'el selector no debe depender de scroll horizontal',
+          );
+          final selectorRect = tester.getRect(selector);
+          expect(selectorRect.left, greaterThanOrEqualTo(0));
+          expect(selectorRect.right, lessThanOrEqualTo(width));
+
+          final buttons = <String, Rect>{
+            for (final (_, _, name) in opciones)
+              name: tester.getRect(
+                find.byKey(ValueKey('finance-period-$name')),
+              ),
+          };
+          for (final (_, label, _) in opciones) {
+            expect(find.text(label), findsOneWidget);
+            final textRect = tester.getRect(find.text(label));
+            expect(textRect.left, greaterThanOrEqualTo(0));
+            expect(textRect.right, lessThanOrEqualTo(width));
+            expect(textRect.bottom, lessThanOrEqualTo(900));
+          }
+
+          if (width < 480) {
+            expect(selectorRect.left, closeTo(16, 0.5));
+            expect(selectorRect.width, closeTo(width - 32, 0.5));
+            // Dos filas de dos opciones iguales.
+            expect(buttons['day']!.top, buttons['week']!.top);
+            expect(buttons['month']!.top, buttons['year']!.top);
+            expect(buttons['month']!.top, greaterThan(buttons['day']!.bottom));
+            expect(buttons['day']!.width, closeTo(buttons['week']!.width, 0.5));
+            expect(
+              buttons['month']!.width,
+              closeTo(buttons['year']!.width, 0.5),
+            );
+          } else {
+            expect(selectorRect.width, closeTo(560, 0.5));
+            expect(selectorRect.left, closeTo((width - 560) / 2, 0.5));
+            for (final (_, _, name) in opciones) {
+              expect(buttons[name]!.top, closeTo(buttons['day']!.top, 0.5));
+              expect(buttons[name]!.height, 44);
+            }
+            expect(buttons['day']!.width, closeTo(buttons['year']!.width, 0.5));
+          }
+
+          final slots = <String, Rect>{
+            for (final (_, _, name) in opciones)
+              name: tester.getRect(
+                find.byKey(ValueKey('finance-period-check-slot-$name')),
+              ),
+          };
+          await tester.tap(find.byKey(const ValueKey('finance-period-day')));
+          await tester.pumpAndSettle();
+          expectSelectedCheck('day');
+          for (final (_, _, name) in opciones) {
+            expect(
+              tester.getRect(find.byKey(ValueKey('finance-period-$name'))),
+              buttons[name],
+              reason: 'ancho $width: $name no debe moverse al activarse',
+            );
+            expect(
+              tester.getRect(
+                find.byKey(ValueKey('finance-period-check-slot-$name')),
+              ),
+              slots[name],
+              reason: 'ancho $width: hueco $name estable',
+            );
+          }
+          expect(tester.takeException(), isNull, reason: 'ancho $width');
+        }
+      },
+    );
+
+    testWidgets('usa los tokens del tema oscuro en el filtro temporal', (
+      tester,
+    ) async {
+      final repo = _FinanceFake();
+      await _pumpFinance(tester, repo, theme: AppTheme.dark());
+      final p = AppColors.dark;
+      expect(p.surface, isNot(AppColors.light.surface));
+
+      final active = periodDecoration(tester, 'month');
+      expect(active.color, p.primary.withValues(alpha: 0.12));
+      expect(borderColor(active), p.primary.withValues(alpha: 0.28));
+      final inactive = periodDecoration(tester, 'day');
+      expect(inactive.color, p.surface);
+      expect(borderColor(inactive), p.border);
+
+      expect(
+        tester
+            .widget<Icon>(
+              find.byKey(const ValueKey('finance-period-check-month')),
+            )
+            .color,
+        p.primary,
+      );
+      expect(tester.widget<Text>(find.text('Mes')).style?.color, p.primary);
+      expect(
+        tester.widget<Text>(find.text('Día')).style?.color,
+        p.textSecondary,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('finance-period-week')));
+      await tester.pumpAndSettle();
+      expectSelectedCheck('week');
+      expect(
+        periodDecoration(tester, 'week').color,
+        p.primary.withValues(alpha: 0.12),
+      );
+      expect(periodDecoration(tester, 'month').color, p.surface);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

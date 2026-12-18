@@ -25,8 +25,6 @@ class FinanceScreen extends ConsumerStatefulWidget {
 
 class _FinanceScreenState extends ConsumerState<FinanceScreen> {
   FinancePeriod _period = FinancePeriod.month;
-  Date? _start;
-  Date? _end;
 
   @override
   Widget build(BuildContext context) {
@@ -36,7 +34,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
       transactionsProvider((from: null, to: null)),
     );
     final filtered = transactions.whenData(
-      (list) => filterTransactions(list, _period, start: _start, end: _end),
+      (list) => filterTransactions(list, _period),
     );
     // Durante la carga inicial o ante un error no se muestran ceros que
     // parezcan datos reales; el resumen sólo aparece con datos disponibles.
@@ -83,38 +81,15 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.all(AppSpacing.lg),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: SegmentedButton<FinancePeriod>(
-                  segments: const [
-                    ButtonSegment(value: FinancePeriod.day, label: Text('Hoy')),
-                    ButtonSegment(
-                      value: FinancePeriod.week,
-                      label: Text('Semana'),
-                    ),
-                    ButtonSegment(
-                      value: FinancePeriod.month,
-                      label: Text('Mes'),
-                    ),
-                    ButtonSegment(
-                      value: FinancePeriod.range,
-                      label: Text('Rango'),
-                    ),
-                  ],
-                  selected: {_period},
-                  onSelectionChanged: (values) async {
-                    if (values.first == FinancePeriod.range) {
-                      final range = await showDateRangePicker(
-                        context: context,
-                        firstDate: DateTime(2020),
-                        lastDate: DateTime(2100),
-                      );
-                      if (range == null) return;
-                      _start = Date.fromDateTime(range.start);
-                      _end = Date.fromDateTime(range.end);
-                    }
-                    setState(() => _period = values.first);
-                  },
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: AppSpacing.navMaxWidth,
+                  ),
+                  child: _FinancePeriodSelector(
+                    selected: _period,
+                    onSelected: _selectPeriod,
+                  ),
                 ),
               ),
             ),
@@ -211,6 +186,162 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
         tooltip: 'Registrar movimiento',
         onPressed: () => context.push('/finance/new'),
         child: const Icon(Icons.add),
+      ),
+    );
+  }
+
+  void _selectPeriod(FinancePeriod period) {
+    setState(() => _period = period);
+  }
+}
+
+/// Selector de periodo con cuatro opciones de tamaño estable.
+///
+/// Reserva el hueco del icono de comprobación en todas las opciones para que
+/// al activar una no cambien las dimensiones ni se desplacen las demás. En
+/// pantallas estrechas usa dos filas de dos opciones para evitar desbordes.
+class _FinancePeriodSelector extends StatelessWidget {
+  const _FinancePeriodSelector({
+    required this.selected,
+    required this.onSelected,
+  });
+
+  final FinancePeriod selected;
+  final ValueChanged<FinancePeriod> onSelected;
+
+  static const _options = <(FinancePeriod, String)>[
+    (FinancePeriod.day, 'Día'),
+    (FinancePeriod.week, 'Semana'),
+    (FinancePeriod.month, 'Mes'),
+    (FinancePeriod.year, 'Año'),
+  ];
+
+  Widget _button(BuildContext context, int index) {
+    final option = _options[index];
+    return _FinancePeriodButton(
+      period: option.$1,
+      label: option.$2,
+      selected: selected == option.$1,
+      onTap: () => onSelected(option.$1),
+    );
+  }
+
+  Widget _row(BuildContext context, int start) => Row(
+    children: [
+      for (var i = start; i < start + 2; i++) ...[
+        if (i > start) const SizedBox(width: AppSpacing.sm),
+        Expanded(child: _button(context, i)),
+      ],
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 480) {
+          return Column(
+            key: const ValueKey('finance-period-selector'),
+            children: [
+              _row(context, 0),
+              const SizedBox(height: AppSpacing.sm),
+              _row(context, 2),
+            ],
+          );
+        }
+        return Row(
+          key: const ValueKey('finance-period-selector'),
+          children: [
+            for (var i = 0; i < _options.length; i++) ...[
+              if (i > 0) const SizedBox(width: AppSpacing.sm),
+              Expanded(child: _button(context, i)),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _FinancePeriodButton extends StatelessWidget {
+  const _FinancePeriodButton({
+    required this.period,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final FinancePeriod period;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = paletteFor(context);
+    final radius = BorderRadius.circular(AppRadius.sm);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: AnimatedContainer(
+        key: ValueKey('finance-period-${period.name}'),
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOut,
+        height: 44,
+        decoration: BoxDecoration(
+          color: selected ? p.primary.withValues(alpha: 0.12) : p.surface,
+          borderRadius: radius,
+          border: Border.all(
+            color: selected ? p.primary.withValues(alpha: 0.28) : p.border,
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: radius,
+            hoverColor: Colors.transparent,
+            focusColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            splashFactory: NoSplash.splashFactory,
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    key: ValueKey('finance-period-check-slot-${period.name}'),
+                    width: 16,
+                    height: 16,
+                    child: selected
+                        ? Icon(
+                            Icons.check_rounded,
+                            key: ValueKey(
+                              'finance-period-check-${period.name}',
+                            ),
+                            size: 16,
+                            color: p.primary,
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: selected ? p.primary : p.textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

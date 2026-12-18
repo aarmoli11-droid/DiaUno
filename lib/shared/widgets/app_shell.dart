@@ -463,7 +463,7 @@ class _Sidebar extends StatelessWidget {
   }
 }
 
-class _SidebarItem extends StatefulWidget {
+class _SidebarItem extends StatelessWidget {
   const _SidebarItem({
     required this.destination,
     required this.selected,
@@ -475,86 +475,31 @@ class _SidebarItem extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_SidebarItem> createState() => _SidebarItemState();
-}
-
-class _SidebarItemState extends State<_SidebarItem> {
-  bool _hovered = false;
-
-  @override
   Widget build(BuildContext context) {
     final p = paletteFor(context);
-    final selected = widget.selected;
-    final hovered = _hovered && !selected;
-    final id = widget.destination.path.replaceFirst('/', '');
-    final background = selected
-        ? p.primary.withValues(alpha: 0.12)
-        : hovered
-        ? p.surfaceMuted
-        : Colors.transparent;
-    final shadow = hovered
-        ? [
-            BoxShadow(
-              color: p.scrim.withValues(alpha: 0.12),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ]
-        : const <BoxShadow>[];
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: AnimatedContainer(
-        key: ValueKey('sidebar-surface-$id'),
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(AppRadius.sm),
-          border: Border.all(
-            color: selected
-                ? p.primary.withValues(alpha: 0.28)
-                : Colors.transparent,
-          ),
-          boxShadow: shadow,
-        ),
-        child: Semantics(
-          selected: selected,
-          button: true,
-          child: ListTile(
-            key: ValueKey('sidebar-item-$id'),
-            selected: selected,
-            selectedColor: p.primary,
-            tileColor: Colors.transparent,
-            leading: Icon(
-              widget.destination.icon,
-              size: 20,
-              color: selected
-                  ? p.primary
-                  : hovered
-                  ? p.text
-                  : p.textSecondary,
-            ),
-            title: Text(
-              widget.destination.label,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: selected ? p.primary : p.text,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              ),
-            ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppRadius.sm),
-            ),
-            onTap: widget.onTap,
-          ),
-        ),
+    final id = destination.path.replaceFirst('/', '');
+    return _NavSurface(
+      surfaceKey: ValueKey('sidebar-surface-$id'),
+      itemKey: ValueKey('sidebar-item-$id'),
+      icon: destination.icon,
+      label: destination.label,
+      selected: selected,
+      onTap: onTap,
+      iconSize: 20,
+      iconColor: selected ? p.primary : p.textSecondary,
+      textStyle: Theme.of(context).textTheme.bodyMedium?.copyWith(
+        color: selected ? p.primary : p.text,
+        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: 14,
       ),
     );
   }
 }
 
-class _UtilityItem extends StatefulWidget {
+class _UtilityItem extends StatelessWidget {
   const _UtilityItem({
     required this.itemId,
     required this.icon,
@@ -568,61 +513,139 @@ class _UtilityItem extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_UtilityItem> createState() => _UtilityItemState();
-}
-
-class _UtilityItemState extends State<_UtilityItem> {
-  bool _hovered = false;
-
-  @override
   Widget build(BuildContext context) {
     final p = paletteFor(context);
-    final background = _hovered ? p.surfaceMuted : Colors.transparent;
-    final shadow = _hovered
-        ? [
-            BoxShadow(
-              color: p.scrim.withValues(alpha: 0.12),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ]
-        : const <BoxShadow>[];
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.sm,
         vertical: 2,
       ),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: AnimatedContainer(
-          key: ValueKey('utility-surface-${widget.itemId}'),
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOut,
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: BorderRadius.circular(AppRadius.sm),
-            boxShadow: shadow,
-          ),
-          child: ListTile(
-            key: ValueKey('utility-item-${widget.itemId}'),
-            dense: true,
-            leading: Icon(
-              widget.icon,
-              size: 19,
-              color: _hovered ? p.text : p.textSecondary,
-            ),
-            title: Text(
-              widget.label,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: _hovered ? p.text : p.textSecondary,
+      child: _NavSurface(
+        surfaceKey: ValueKey('utility-surface-$itemId'),
+        itemKey: ValueKey('utility-item-$itemId'),
+        icon: icon,
+        label: label,
+        onTap: onTap,
+        iconSize: 19,
+        iconColor: p.textSecondary,
+        textStyle: Theme.of(
+          context,
+        ).textTheme.bodySmall?.copyWith(color: p.textSecondary),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: 8,
+        ),
+      ),
+    );
+  }
+}
+
+/// Fondo único de los elementos del menú lateral y del Drawer.
+///
+/// El hover pinta un solo gris suave ([Palette.surfaceMuted]) sobre la
+/// superficie del menú, sin sombra, sin animar tamaño ni posición y sin que el
+/// [InkWell] interno añada una segunda capa de color. El foco de teclado se
+/// comunica con el borde, no con otro relleno.
+class _NavSurface extends StatefulWidget {
+  const _NavSurface({
+    required this.surfaceKey,
+    required this.itemKey,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    required this.iconSize,
+    required this.iconColor,
+    required this.textStyle,
+    required this.padding,
+    this.selected = false,
+  });
+
+  final Key surfaceKey;
+  final Key itemKey;
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final double iconSize;
+  final Color iconColor;
+  final TextStyle? textStyle;
+  final EdgeInsetsGeometry padding;
+  final bool selected;
+
+  @override
+  State<_NavSurface> createState() => _NavSurfaceState();
+}
+
+class _NavSurfaceState extends State<_NavSurface> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = paletteFor(context);
+    final selected = widget.selected;
+    final hovered = _hovered && !selected;
+    final background = selected
+        ? p.primary.withValues(alpha: 0.12)
+        : hovered
+        ? p.surfaceMuted
+        : Colors.transparent;
+    final borderColor = selected
+        ? (_focused ? p.primary : p.primary.withValues(alpha: 0.28))
+        : _focused
+        ? p.primary.withValues(alpha: 0.6)
+        : Colors.transparent;
+    final radius = BorderRadius.circular(AppRadius.sm);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        key: widget.surfaceKey,
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOut,
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: radius,
+          border: Border.all(color: borderColor),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            key: widget.itemKey,
+            onTap: widget.onTap,
+            onFocusChange: (focused) => setState(() => _focused = focused),
+            borderRadius: radius,
+            mouseCursor: SystemMouseCursors.click,
+            hoverColor: Colors.transparent,
+            focusColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            splashFactory: NoSplash.splashFactory,
+            child: Semantics(
+              selected: selected,
+              button: true,
+              child: Padding(
+                padding: widget.padding,
+                child: Row(
+                  children: [
+                    Icon(
+                      widget.icon,
+                      size: widget.iconSize,
+                      color: widget.iconColor,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        widget.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: widget.textStyle,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppRadius.sm),
-            ),
-            onTap: widget.onTap,
           ),
         ),
       ),
