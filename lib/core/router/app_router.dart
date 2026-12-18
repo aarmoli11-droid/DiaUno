@@ -150,6 +150,10 @@ final routerProvider = Provider<GoRouter>((ref) {
                 builder: (_, _) => const SharedScreen(),
                 routes: [
                   GoRoute(
+                    path: 'subscriptions/new',
+                    builder: (_, _) => const SubscriptionFormScreen(),
+                  ),
+                  GoRoute(
                     path: 'subscriptions/:subscriptionId',
                     builder: (context, state) => SubscriptionFormScreen(
                       subscriptionId: state.pathParameters['subscriptionId'],
@@ -204,6 +208,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/finance/new',
         builder: (_, _) => const TransactionFormScreen(),
+      ),
+      GoRoute(
+        path: '/finance/:transactionId/edit',
+        builder: (context, state) => TransactionFormScreen(
+          transactionId: state.pathParameters['transactionId'],
+        ),
       ),
       GoRoute(path: '/time', builder: (_, _) => const TimeScreen()),
       GoRoute(

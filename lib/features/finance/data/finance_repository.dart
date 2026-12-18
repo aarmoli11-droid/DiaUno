@@ -44,6 +44,14 @@ class FinanceRepository {
         .eq('id', id);
   }
 
+  /// Actualiza el movimiento existente sin tocar el importe ni sus relaciones.
+  Future<void> updateTransaction(Transaction transaction) async {
+    await _client
+        .from('transactions')
+        .update(transaction.toUpdate())
+        .eq('id', transaction.id);
+  }
+
   Future<void> deleteTransaction(String id) async {
     await _removeReceipts([id]);
     await _client.from('transactions').delete().eq('id', id);

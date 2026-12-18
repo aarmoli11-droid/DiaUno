@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +10,7 @@ import '../../../core/theme/tokens.dart';
 import '../../../core/utils/date_x.dart';
 import '../../../core/utils/money_x.dart';
 import '../../../shared/widgets/async_view.dart';
+import '../../../shared/widgets/skeleton.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../projects/application/projects_controller.dart';
 import '../application/finance_controller.dart';
@@ -35,7 +38,12 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
     final filtered = transactions.whenData(
       (list) => filterTransactions(list, _period, start: _start, end: _end),
     );
-    final summary = FinanceSummary.from(filtered.value ?? const []);
+    // Durante la carga inicial o ante un error no se muestran ceros que
+    // parezcan datos reales; el resumen sólo aparece con datos disponibles.
+    final visible = filtered.hasValue && !filtered.hasError
+        ? filtered.value
+        : null;
+    final summary = FinanceSummary.from(visible ?? const []);
 
     return Scaffold(
       appBar: AppBar(
@@ -44,17 +52,29 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
           IconButton(
             tooltip: 'Exportar CSV',
             icon: const Icon(Icons.file_download_outlined),
-            onPressed: () async {
-              final csv = ref
-                  .read(financeRepositoryProvider)
-                  .exportCsv(filtered.value ?? const []);
-              await Clipboard.setData(ClipboardData(text: csv));
-              if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('CSV copiado al portapapeles.')),
-                );
-              }
-            },
+            onPressed: visible == null
+                ? null
+                : () async {
+                    if (visible.isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('No hay movimientos para exportar.'),
+                        ),
+                      );
+                      return;
+                    }
+                    final csv = ref
+                        .read(financeRepositoryProvider)
+                        .exportCsv(visible);
+                    await Clipboard.setData(ClipboardData(text: csv));
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('CSV copiado al portapapeles.'),
+                        ),
+                      );
+                    }
+                  },
           ),
         ],
       ),
@@ -98,13 +118,27 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                 ),
               ),
             ),
-            _SummaryStrip(summary: summary, currency: 'USD'),
-            const SizedBox(height: AppSpacing.md),
+            if (visible != null) ...[
+              _SummaryStrip(summary: summary, currency: 'USD'),
+              const SizedBox(height: AppSpacing.md),
+            ],
             Expanded(
               child: AsyncView(
                 value: filtered,
                 onRetry: () => ref.invalidate(transactionsProvider),
                 empty: (list) => list.isEmpty,
+                skeleton: const SkeletonList(
+                  itemCount: 6,
+                  padding: EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                ),
+                emptyBuilder: (context) => const SingleChildScrollView(
+                  child: EmptyState(
+                    icon: Icons.receipt_long_outlined,
+                    title: 'Sin movimientos',
+                    message:
+                        'Registra un gasto o ingreso para verlo en este periodo.',
+                  ),
+                ),
                 builder: (context, list) => ListView.separated(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppSpacing.lg,
@@ -114,7 +148,12 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                   itemBuilder: (context, index) {
                     final t = list[index];
                     final isIncome = t.type == TransactionType.income;
+                    final canEdit = t.ownerId == currentUserId;
                     return ListTile(
+                      key: ValueKey('transaction-tile-${t.id}'),
+                      onTap: canEdit
+                          ? () => context.push('/finance/${t.id}/edit')
+                          : null,
                       contentPadding: EdgeInsets.zero,
                       leading: CircleAvatar(
                         backgroundColor: p.surfaceMuted,
@@ -150,6 +189,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                           if (t.ownerId == currentUserId) ...[
                             const SizedBox(width: AppSpacing.xs),
                             IconButton(
+                              key: ValueKey('transaction-delete-${t.id}'),
                               tooltip: 'Eliminar movimiento',
                               icon: const Icon(Icons.delete_outline, size: 18),
                               color: p.error,
@@ -218,9 +258,9 @@ Future<void> _confirmDeleteTransaction(
     }
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('No se pudo eliminar: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo eliminar: ${errorMessageFor(e)}')),
+      );
     }
   }
 }
@@ -291,7 +331,9 @@ class _SummaryCell extends StatelessWidget {
 }
 
 class TransactionFormScreen extends ConsumerStatefulWidget {
-  const TransactionFormScreen({super.key});
+  const TransactionFormScreen({this.transactionId, super.key});
+
+  final String? transactionId;
 
   @override
   ConsumerState<TransactionFormScreen> createState() =>
@@ -309,6 +351,63 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
   String _currency = 'USD';
   bool _saving = false;
   String? _error;
+  Transaction? _existing;
+  bool _loadingExisting = false;
+  String? _loadError;
+
+  bool get _isEditing => widget.transactionId != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isEditing) {
+      _loadingExisting = true;
+      _loadExisting();
+    }
+  }
+
+  Future<void> _loadExisting() async {
+    final id = widget.transactionId;
+    if (id == null) return;
+    final retrying = _loadError != null;
+    if (!_loadingExisting || retrying) {
+      setState(() {
+        _loadingExisting = true;
+        _loadError = null;
+      });
+    }
+    if (retrying) {
+      ref.invalidate(transactionsProvider);
+      ref.invalidate(transactionDetailProvider(id));
+    }
+    try {
+      final found = await ref.read(transactionDetailProvider(id).future);
+      if (!mounted) return;
+      if (found == null) {
+        setState(() {
+          _loadingExisting = false;
+          _loadError =
+              'No encontramos ese movimiento o ya no tienes acceso a él.';
+        });
+        return;
+      }
+      _existing = found;
+      _description.text = found.description;
+      _amount.text = found.amount.toStringAsFixed(2);
+      _category.text = found.category;
+      _date.text = found.occurredOn.iso;
+      _type = found.type;
+      _status = found.paymentStatus;
+      _currency = found.currency;
+      setState(() => _loadingExisting = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingExisting = false;
+        _loadError = errorMessageFor(e);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -332,27 +431,57 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
       _error = null;
     });
     try {
-      final userId = ref.read(currentUserProvider)?.id ?? '';
-      final transaction = Transaction(
-        id: '',
-        ownerId: userId,
-        type: _type,
-        category: _category.text.trim().isEmpty
-            ? 'general'
-            : _category.text.trim(),
-        amount: amount,
-        currency: _currency,
-        description: _description.text.trim(),
-        occurredOn: date,
-        paymentStatus: _status,
-        createdAt: DateTime.now(),
-      );
-      await ref
-          .read(financeActionsProvider.notifier)
-          .createTransaction(transaction);
-      if (mounted) context.pop();
+      final existing = _existing;
+      if (existing != null) {
+        final updated = Transaction(
+          id: existing.id,
+          ownerId: existing.ownerId,
+          type: _type,
+          category: _category.text.trim().isEmpty
+              ? 'general'
+              : _category.text.trim(),
+          amount: existing.amount,
+          currency: existing.currency,
+          description: _description.text.trim(),
+          occurredOn: date,
+          dueDate: existing.dueDate,
+          paymentStatus: _status,
+          projectId: existing.projectId,
+          subscriptionId: existing.subscriptionId,
+          reference: existing.reference,
+          createdAt: existing.createdAt,
+        );
+        await ref
+            .read(financeActionsProvider.notifier)
+            .updateTransaction(updated);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Movimiento actualizado.')),
+        );
+        context.pop();
+      } else {
+        final userId = ref.read(currentUserProvider)?.id ?? '';
+        final transaction = Transaction(
+          id: '',
+          ownerId: userId,
+          type: _type,
+          category: _category.text.trim().isEmpty
+              ? 'general'
+              : _category.text.trim(),
+          amount: amount,
+          currency: _currency,
+          description: _description.text.trim(),
+          occurredOn: date,
+          paymentStatus: _status,
+          createdAt: DateTime.now(),
+        );
+        await ref
+            .read(financeActionsProvider.notifier)
+            .createTransaction(transaction);
+        if (mounted) context.pop();
+      }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = errorMessageFor(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -360,8 +489,44 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final title = _isEditing ? 'Editar movimiento' : 'Registrar movimiento';
+    if (_isEditing && _loadingExisting) {
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 620),
+                child: const SkeletonForm(fieldCount: 4),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    if (_isEditing && _loadError != null) {
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 620),
+                child: LoadErrorView(
+                  message: _loadError!,
+                  onRetry: _loadExisting,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return Scaffold(
-      appBar: AppBar(title: const Text('Registrar movimiento')),
+      appBar: AppBar(title: Text(title)),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(AppSpacing.lg),
@@ -390,8 +555,9 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                     ),
                     const SizedBox(height: AppSpacing.lg),
                     TextFormField(
+                      key: const ValueKey('transaction-description-field'),
                       controller: _description,
-                      autofocus: true,
+                      autofocus: !_isEditing,
                       decoration: const InputDecoration(
                         labelText: 'Descripción',
                       ),
@@ -404,7 +570,9 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                       children: [
                         Expanded(
                           child: TextFormField(
+                            key: const ValueKey('transaction-amount-field'),
                             controller: _amount,
+                            enabled: !_isEditing,
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
@@ -412,7 +580,11 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                               labelText: 'Importe',
                             ),
                             validator: (v) =>
-                                (double.tryParse(v ?? '') ?? 0) > 0
+                                (double.tryParse(
+                                          (v ?? '').trim().replaceAll(',', '.'),
+                                        ) ??
+                                        0) >
+                                    0
                                 ? null
                                 : 'Mayor que cero',
                           ),
@@ -421,6 +593,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                         SizedBox(
                           width: 132,
                           child: DropdownButtonFormField<String>(
+                            key: const ValueKey('transaction-currency-field'),
                             initialValue: _currency,
                             decoration: const InputDecoration(
                               labelText: 'Moneda',
@@ -439,8 +612,9 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                                 child: Text('CRC'),
                               ),
                             ],
-                            onChanged: (v) =>
-                                setState(() => _currency = v ?? 'USD'),
+                            onChanged: _isEditing
+                                ? null
+                                : (v) => setState(() => _currency = v ?? 'USD'),
                           ),
                         ),
                       ],
@@ -450,15 +624,20 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                       children: [
                         Expanded(
                           child: TextFormField(
+                            key: const ValueKey('transaction-date-field'),
                             controller: _date,
                             decoration: const InputDecoration(
                               labelText: 'Fecha (YYYY-MM-DD)',
                             ),
+                            validator: (v) => Date.tryParse(v?.trim()) == null
+                                ? 'Usa el formato YYYY-MM-DD'
+                                : null,
                           ),
                         ),
                         const SizedBox(width: AppSpacing.md),
                         Expanded(
                           child: TextFormField(
+                            key: const ValueKey('transaction-category-field'),
                             controller: _category,
                             decoration: const InputDecoration(
                               labelText: 'Categoría',
@@ -469,6 +648,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                     ),
                     const SizedBox(height: AppSpacing.lg),
                     DropdownButtonFormField<PaymentStatus>(
+                      key: const ValueKey('transaction-status-field'),
                       initialValue: _status,
                       decoration: const InputDecoration(labelText: 'Estado'),
                       items: PaymentStatus.values
@@ -482,9 +662,10 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                       onChanged: (v) => setState(() => _status = v ?? _status),
                     ),
                     const SizedBox(height: AppSpacing.md),
-                    const InfoCard(
-                      text:
-                          'El importe histórico es inmutable: se guarda una vez y no se reescribe.',
+                    InfoCard(
+                      text: _isEditing
+                          ? 'El importe y la moneda de un movimiento existente no se pueden modificar; el resto de datos sí.'
+                          : 'El importe histórico es inmutable: se guarda una vez y no se reescribe.',
                     ),
                     if (_error != null) ...[
                       const SizedBox(height: AppSpacing.lg),
@@ -492,6 +673,7 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                     ],
                     const SizedBox(height: AppSpacing.xl),
                     FilledButton(
+                      key: const ValueKey('transaction-save-button'),
                       onPressed: _saving ? null : _submit,
                       child: _saving
                           ? const SizedBox(
@@ -499,8 +681,20 @@ class _TransactionFormScreenState extends ConsumerState<TransactionFormScreen> {
                               height: 18,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Text('Guardar movimiento'),
+                          : Text(
+                              _isEditing
+                                  ? 'Guardar cambios'
+                                  : 'Guardar movimiento',
+                            ),
                     ),
+                    if (_isEditing) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      OutlinedButton(
+                        key: const ValueKey('transaction-cancel-button'),
+                        onPressed: _saving ? null : () => context.pop(),
+                        child: const Text('Cancelar'),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -561,22 +755,42 @@ class _SubscriptionFormScreenState
   bool _saving = false;
   String? _error;
   Subscription? _existing;
-  bool _loaded = false;
+  bool _loadingExisting = false;
+  String? _loadError;
 
   @override
   void initState() {
     super.initState();
-    if (widget.subscriptionId != null) _load();
+    if (widget.subscriptionId != null) {
+      _loadingExisting = true;
+      _load();
+    }
   }
 
   Future<void> _load() async {
-    final subs = await ref.read(subscriptionsProvider.future);
-    final found = subs
-        .where((s) => s.id == widget.subscriptionId)
-        .cast<Subscription?>()
-        .firstOrNull;
-    if (!mounted) return;
-    if (found != null) {
+    final retrying = _loadError != null;
+    if (!_loadingExisting || retrying) {
+      setState(() {
+        _loadingExisting = true;
+        _loadError = null;
+      });
+    }
+    if (retrying) ref.invalidate(subscriptionsProvider);
+    try {
+      final subs = await ref.read(subscriptionsProvider.future);
+      if (!mounted) return;
+      final found = subs
+          .where((s) => s.id == widget.subscriptionId)
+          .cast<Subscription?>()
+          .firstOrNull;
+      if (found == null) {
+        setState(() {
+          _loadingExisting = false;
+          _loadError =
+              'No encontramos esa suscripción o ya no tienes acceso a ella.';
+        });
+        return;
+      }
       _existing = found;
       _name.text = found.name;
       _provider.text = found.provider;
@@ -584,8 +798,57 @@ class _SubscriptionFormScreenState
       _nextPayment.text = found.nextPaymentDate?.iso ?? '';
       _cycle = found.billingCycle;
       _shared = found.isShared;
+      setState(() => _loadingExisting = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingExisting = false;
+        _loadError = errorMessageFor(e);
+      });
     }
-    setState(() => _loaded = true);
+  }
+
+  Future<void> _confirmDelete() async {
+    final existing = _existing;
+    if (existing == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Eliminar suscripción'),
+        content: const Text(
+          'Se borrarán también sus distribuciones relacionadas. '
+          'Esta acción no se puede deshacer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref
+          .read(financeActionsProvider.notifier)
+          .deleteSubscription(existing.id);
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Suscripción eliminada.')),
+      );
+      context.pop();
+    } catch (e) {
+      final message = errorMessageFor(e);
+      if (mounted) setState(() => _error = message);
+      messenger.showSnackBar(
+        SnackBar(content: Text('No se pudo eliminar: $message')),
+      );
+    }
   }
 
   @override
@@ -599,9 +862,14 @@ class _SubscriptionFormScreenState
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    final amount = double.tryParse(_amount.text.replaceAll(',', '.'));
+    final amount = double.tryParse(_amount.text.trim().replaceAll(',', '.'));
     if (amount == null || amount <= 0) {
       setState(() => _error = 'Importe no válido.');
+      return;
+    }
+    final nextPayment = Date.tryParse(_nextPayment.text.trim());
+    if (_nextPayment.text.trim().isNotEmpty && nextPayment == null) {
+      setState(() => _error = 'La fecha de próximo pago no es válida.');
       return;
     }
     setState(() {
@@ -616,12 +884,13 @@ class _SubscriptionFormScreenState
         name: _name.text.trim(),
         provider: _provider.text.trim(),
         amount: amount,
-        currency: 'USD',
+        currency: _existing?.currency ?? 'USD',
         billingCycle: _cycle,
-        status: 'active',
+        status: _existing?.status ?? 'active',
         isShared: _shared,
         createdAt: _existing?.createdAt ?? DateTime.now(),
-        nextPaymentDate: Date.tryParse(_nextPayment.text),
+        projectId: _existing?.projectId,
+        nextPaymentDate: nextPayment,
         distributionCount: _existing?.distributionCount,
       );
       if (_existing == null) {
@@ -631,13 +900,18 @@ class _SubscriptionFormScreenState
         if (!mounted) return;
         context.go('/shared/distributions/subscription/${created.id}');
       } else {
+        final messenger = ScaffoldMessenger.of(context);
         await ref
             .read(financeActionsProvider.notifier)
             .updateSubscription(subscription);
-        if (mounted) context.pop();
+        if (!mounted) return;
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Suscripción actualizada.')),
+        );
+        context.pop();
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = errorMessageFor(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -645,25 +919,51 @@ class _SubscriptionFormScreenState
 
   @override
   Widget build(BuildContext context) {
-    if (widget.subscriptionId != null && !_loaded) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    final title = _existing == null
+        ? 'Nueva suscripción'
+        : 'Editar suscripción';
+    if (widget.subscriptionId != null && _loadingExisting) {
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 620),
+                child: const SkeletonForm(fieldCount: 5),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    if (widget.subscriptionId != null && _loadError != null) {
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 620),
+                child: LoadErrorView(message: _loadError!, onRetry: _load),
+              ),
+            ),
+          ),
+        ),
+      );
     }
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          _existing == null ? 'Nueva suscripción' : 'Editar suscripción',
-        ),
+        title: Text(title),
         actions: [
           if (_existing != null)
             IconButton(
+              key: const ValueKey('subscription-delete-button'),
               icon: const Icon(Icons.delete_outline),
               tooltip: 'Eliminar',
-              onPressed: () async {
-                await ref
-                    .read(financeActionsProvider.notifier)
-                    .deleteSubscription(_existing!.id);
-                if (context.mounted) context.pop();
-              },
+              onPressed: _confirmDelete,
             ),
         ],
       ),
@@ -679,24 +979,35 @@ class _SubscriptionFormScreenState
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     TextFormField(
+                      key: const ValueKey('subscription-name-field'),
                       controller: _name,
-                      autofocus: true,
+                      autofocus: _existing == null,
                       decoration: const InputDecoration(labelText: 'Nombre'),
                       validator: (v) =>
                           v == null || v.trim().isEmpty ? 'Requerido' : null,
                     ),
                     const SizedBox(height: AppSpacing.lg),
                     TextFormField(
+                      key: const ValueKey('subscription-provider-field'),
                       controller: _provider,
                       decoration: const InputDecoration(labelText: 'Proveedor'),
                     ),
                     const SizedBox(height: AppSpacing.lg),
                     TextFormField(
+                      key: const ValueKey('subscription-amount-field'),
                       controller: _amount,
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
                       decoration: const InputDecoration(labelText: 'Importe'),
+                      validator: (v) =>
+                          (double.tryParse(
+                                    (v ?? '').trim().replaceAll(',', '.'),
+                                  ) ??
+                                  0) >
+                              0
+                          ? null
+                          : 'Mayor que cero',
                     ),
                     const SizedBox(height: AppSpacing.lg),
                     DropdownButtonFormField<BillingCycle>(
@@ -718,6 +1029,13 @@ class _SubscriptionFormScreenState
                       decoration: const InputDecoration(
                         labelText: 'Próximo pago (YYYY-MM-DD)',
                       ),
+                      validator: (v) {
+                        final text = v?.trim() ?? '';
+                        if (text.isEmpty) return null;
+                        return Date.tryParse(text) == null
+                            ? 'Usa el formato YYYY-MM-DD'
+                            : null;
+                      },
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -738,6 +1056,7 @@ class _SubscriptionFormScreenState
                     ],
                     const SizedBox(height: AppSpacing.xl),
                     FilledButton(
+                      key: const ValueKey('subscription-save-button'),
                       onPressed: _saving ? null : _submit,
                       child: _saving
                           ? const SizedBox(
@@ -745,8 +1064,20 @@ class _SubscriptionFormScreenState
                               height: 18,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Text('Guardar suscripción'),
+                          : Text(
+                              _existing == null
+                                  ? 'Guardar suscripción'
+                                  : 'Guardar cambios',
+                            ),
                     ),
+                    if (_existing != null) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      OutlinedButton(
+                        key: const ValueKey('subscription-cancel-button'),
+                        onPressed: _saving ? null : () => context.pop(),
+                        child: const Text('Cancelar'),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -782,11 +1113,19 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
   String? _selectedId;
   String? _selectedName;
   List<(String id, String name)> _profiles = [];
+  int _profilesVersion = 0;
+  Timer? _searchDebounce;
+  int _searchSeq = 0;
   bool _searching = false;
+  String? _searchError;
   double _total = 0;
+  String _currency = 'USD';
   bool _loaded = false;
+  bool _loading = true;
+  String? _loadError;
   bool _saving = false;
   String? _error;
+  String? _entryError;
 
   @override
   void initState() {
@@ -795,80 +1134,196 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
   }
 
   Future<void> _load() async {
-    if (widget.sourceType == 'subscription') {
-      final subs = await ref.read(subscriptionsProvider.future);
-      for (final s in subs) {
-        if (s.id == widget.sourceId) {
-          _total = s.amount;
-          break;
-        }
-      }
-    } else {
-      final list = await ref.read(
-        transactionsProvider((from: null, to: null)).future,
-      );
-      for (final t in list) {
-        if (t.id == widget.sourceId) {
-          _total = t.amount;
-          break;
-        }
+    final retrying = _loadError != null;
+    if (!_loading || retrying) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
+    if (retrying) {
+      if (widget.sourceType == 'subscription') {
+        ref.invalidate(subscriptionsProvider);
+      } else {
+        ref.invalidate(transactionsProvider);
       }
     }
-    setState(() => _loaded = true);
+    try {
+      double? total;
+      String currency = 'USD';
+      late final String notFoundMessage;
+      if (widget.sourceType == 'subscription') {
+        notFoundMessage =
+            'No encontramos esa suscripción o ya no tienes acceso a ella.';
+        final subs = await ref.read(subscriptionsProvider.future);
+        for (final s in subs) {
+          if (s.id == widget.sourceId) {
+            total = s.amount;
+            currency = s.currency;
+            break;
+          }
+        }
+      } else {
+        notFoundMessage =
+            'No encontramos ese movimiento o ya no tienes acceso a él.';
+        final list = await ref.read(
+          transactionsProvider((from: null, to: null)).future,
+        );
+        for (final t in list) {
+          if (t.id == widget.sourceId) {
+            total = t.amount;
+            currency = t.currency;
+            break;
+          }
+        }
+      }
+      if (!mounted) return;
+      if (total == null) {
+        setState(() {
+          _loaded = false;
+          _loading = false;
+          _total = 0;
+          _loadError = notFoundMessage;
+        });
+        return;
+      }
+      setState(() {
+        _total = total!;
+        _currency = currency;
+        _loaded = true;
+        _loading = false;
+        _loadError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loaded = false;
+        _loadError = errorMessageFor(e);
+      });
+    }
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _value.dispose();
     _search.dispose();
     super.dispose();
   }
 
-  Future<void> _searchPeople() async {
-    if (_search.text.trim().length < 2) {
-      setState(() => _profiles = []);
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    final query = _search.text.trim();
+    _searchSeq++;
+    if (query.length < 2) {
+      setState(() {
+        _profiles = [];
+        _profilesVersion++;
+        _searching = false;
+        _searchError = null;
+        _selectedId = null;
+        _selectedName = null;
+      });
       return;
     }
-    setState(() => _searching = true);
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) _searchPeople(query);
+    });
+  }
+
+  Future<void> _searchPeople(String rawQuery) async {
+    final query = rawQuery.trim();
+    if (query.length < 2) return;
+    final seq = ++_searchSeq;
+    setState(() {
+      _searching = true;
+      _searchError = null;
+    });
     try {
       final found = await ref
           .read(financeRepositoryProvider)
-          .searchDistributionProfiles(_search.text);
-      if (mounted) setState(() => _profiles = found);
-    } catch (_) {
-      if (mounted) setState(() => _profiles = []);
-    } finally {
-      if (mounted) setState(() => _searching = false);
+          .searchDistributionProfiles(query);
+      if (!mounted || seq != _searchSeq) return;
+      setState(() {
+        _profiles = found;
+        _profilesVersion++;
+        _searching = false;
+        if (_selectedId != null && !found.any((p) => p.$1 == _selectedId)) {
+          _selectedId = null;
+          _selectedName = null;
+        }
+      });
+    } catch (e) {
+      if (!mounted || seq != _searchSeq) return;
+      setState(() {
+        _profiles = [];
+        _profilesVersion++;
+        _searching = false;
+        _searchError = errorMessageFor(e);
+        _selectedId = null;
+        _selectedName = null;
+      });
     }
   }
 
   void _switchTarget(bool toProject) {
+    _searchDebounce?.cancel();
+    _searchSeq++;
     setState(() {
       _targetIsProject = toProject;
       _selectedId = null;
       _selectedName = null;
       _profiles = [];
+      _profilesVersion++;
+      _searching = false;
+      _searchError = null;
+      _entryError = null;
       _search.clear();
     });
   }
 
   void _addEntry() {
-    final value = _mode == DistributionMode.equal
-        ? 1.0
-        : double.tryParse(_value.text.replaceAll(',', '.'));
     final id = _selectedId;
     final name = _selectedName;
-    if (id == null || name == null || value == null || value <= 0) return;
+    if (id == null || name == null) {
+      setState(() => _entryError = 'Elige un proyecto o una persona.');
+      return;
+    }
+    final double value;
+    if (_mode == DistributionMode.equal) {
+      value = 1.0;
+    } else {
+      final parsed = double.tryParse(_value.text.trim().replaceAll(',', '.'));
+      if (parsed == null || parsed <= 0) {
+        setState(
+          () => _entryError = _mode == DistributionMode.amount
+              ? 'Indica un importe mayor que cero.'
+              : 'Indica un porcentaje mayor que cero.',
+        );
+        return;
+      }
+      if (_mode == DistributionMode.percent && parsed > 100) {
+        setState(
+          () => _entryError = 'El porcentaje no puede superar el 100 %.',
+        );
+        return;
+      }
+      value = parsed;
+    }
+    final projectId = _targetIsProject ? id : null;
+    final userId = _targetIsProject ? null : id;
+    if (_entries.any((e) => e.$3 == projectId && e.$4 == userId)) {
+      setState(() => _entryError = 'Ese destinatario ya está añadido.');
+      return;
+    }
     setState(() {
-      _entries.add((
-        name,
-        value,
-        _targetIsProject ? id : null,
-        _targetIsProject ? null : id,
-      ));
+      _entries.add((name, value, projectId, userId));
       _selectedId = null;
       _selectedName = null;
       _value.clear();
+      _entryError = null;
+      _error = null;
     });
   }
 
@@ -903,6 +1358,7 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
           'Cada participante debe ser un proyecto o una persona real.',
         );
       }
+      final messenger = ScaffoldMessenger.of(context);
       await ref
           .read(financeActionsProvider.notifier)
           .saveDistribution(
@@ -911,11 +1367,15 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
             mode: _mode,
             shares: _shares,
           );
-      if (mounted) context.pop();
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Distribución guardada.')),
+      );
+      context.pop();
     } on ValidationFailure catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = errorMessageFor(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -926,31 +1386,48 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
     return AsyncView(
       value: projects,
       onRetry: () => ref.invalidate(projectsProvider),
-      builder: (context, list) => DropdownButtonFormField<String>(
-        decoration: const InputDecoration(
-          labelText: 'Proyecto',
-          prefixIcon: Icon(Icons.folder_outlined),
-        ),
-        initialValue: _selectedId,
-        items: [
-          for (final p in list)
-            DropdownMenuItem<String>(value: p.id, child: Text(p.name)),
-        ],
-        onChanged: (v) {
-          String? name;
-          for (final p in list) {
-            if (p.id == v) name = p.name;
-          }
-          setState(() {
-            _selectedId = v;
-            _selectedName = name;
-          });
-        },
-      ),
+      skeleton: const SkeletonBox(height: 56, radius: AppRadius.sm),
+      builder: (context, list) {
+        // Si el proyecto elegido desaparece de la lista, nunca se pasa un
+        // valor ausente a los items del desplegable.
+        final selected = list.any((p) => p.id == _selectedId)
+            ? _selectedId
+            : null;
+        return DropdownButtonFormField<String>(
+          key: ValueKey(
+            'project-picker-${selected ?? 'none'}-${list.length}-'
+            '${list.map((p) => p.id).join(',')}',
+          ),
+          decoration: const InputDecoration(
+            labelText: 'Proyecto',
+            prefixIcon: Icon(Icons.folder_outlined),
+          ),
+          initialValue: selected,
+          items: [
+            for (final p in list)
+              DropdownMenuItem<String>(value: p.id, child: Text(p.name)),
+          ],
+          onChanged: (v) {
+            String? name;
+            for (final p in list) {
+              if (p.id == v) name = p.name;
+            }
+            setState(() {
+              _selectedId = v;
+              _selectedName = name;
+              _entryError = null;
+            });
+          },
+        );
+      },
     );
   }
 
   Widget _personPicker() {
+    final selected = _profiles.any((p) => p.$1 == _selectedId)
+        ? _selectedId
+        : null;
+    final p = paletteFor(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -960,29 +1437,46 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
             labelText: 'Buscar persona por nombre visible',
             prefixIcon: Icon(Icons.search),
           ),
-          onChanged: (_) => _searchPeople(),
+          onChanged: _onSearchChanged,
         ),
         if (_searching)
           const Padding(
             padding: EdgeInsets.only(top: AppSpacing.sm),
             child: LinearProgressIndicator(),
           ),
+        if (_searchError != null)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.sm),
+            child: Text(
+              _searchError!,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: p.error),
+            ),
+          ),
         if (_profiles.isNotEmpty)
           DropdownButtonFormField<String>(
+            key: ValueKey(
+              'person-picker-${selected ?? 'none'}-$_profilesVersion',
+            ),
             decoration: const InputDecoration(labelText: 'Persona'),
-            initialValue: _selectedId,
+            initialValue: selected,
             items: [
-              for (final p in _profiles)
-                DropdownMenuItem<String>(value: p.$1, child: Text(p.$2)),
+              for (final person in _profiles)
+                DropdownMenuItem<String>(
+                  value: person.$1,
+                  child: Text(person.$2),
+                ),
             ],
             onChanged: (v) {
               String? name;
-              for (final p in _profiles) {
-                if (p.$1 == v) name = p.$2;
+              for (final person in _profiles) {
+                if (person.$1 == v) name = person.$2;
               }
               setState(() {
                 _selectedId = v;
                 _selectedName = name;
+                _entryError = null;
               });
             },
           ),
@@ -992,8 +1486,37 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_loaded) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (_loading && !_loaded) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Distribuir coste')),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: const SkeletonForm(fieldCount: 4),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    if (_loadError != null && !_loaded) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Distribuir coste')),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: LoadErrorView(message: _loadError!, onRetry: _load),
+              ),
+            ),
+          ),
+        ),
+      );
     }
     List<DistributionShare> preview = [];
     String? previewError;
@@ -1019,7 +1542,7 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
                 children: [
                   InfoCard(
                     text:
-                        'Total a repartir: ${formatMoney(_total)}. El gasto original no se duplica.',
+                        'Total a repartir: ${formatMoney(_total, currency: _currency)}. El gasto original no se duplica.',
                   ),
                   const SizedBox(height: AppSpacing.lg),
                   SegmentedButton<DistributionMode>(
@@ -1029,7 +1552,10 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
                         )
                         .toList(),
                     selected: {_mode},
-                    onSelectionChanged: (v) => setState(() => _mode = v.first),
+                    onSelectionChanged: (v) => setState(() {
+                      _mode = v.first;
+                      _entryError = null;
+                    }),
                   ),
                   const SizedBox(height: AppSpacing.lg),
                   const Text('Destinatario real'),
@@ -1080,6 +1606,16 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
                       ),
                     ],
                   ),
+                  if (_entryError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.sm),
+                      child: Text(
+                        _entryError!,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
                   const SizedBox(height: AppSpacing.lg),
                   if (_entries.isEmpty)
                     const EmptyState(
@@ -1101,7 +1637,7 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
                                 ? '1 parte'
                                 : _mode == DistributionMode.percent
                                 ? '${item.$2} %'
-                                : formatMoney(item.$2),
+                                : formatMoney(item.$2, currency: _currency),
                           ),
                           trailing: IconButton(
                             icon: const Icon(Icons.close),
@@ -1131,7 +1667,9 @@ class _DistributionScreenState extends ConsumerState<DistributionScreen> {
                       (s) => ListTile(
                         contentPadding: EdgeInsets.zero,
                         title: Text(s.label),
-                        trailing: Text(formatMoney(s.amount)),
+                        trailing: Text(
+                          formatMoney(s.amount, currency: _currency),
+                        ),
                       ),
                     ),
                   ],

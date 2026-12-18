@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -13,6 +14,9 @@ import 'package:diauno/core/router/app_router.dart';
 import 'package:diauno/core/theme/app_theme.dart';
 import 'package:diauno/features/auth/application/auth_controller.dart';
 import 'package:diauno/features/auth/data/auth_repository.dart';
+import 'package:diauno/features/finance/application/finance_controller.dart';
+import 'package:diauno/features/finance/domain/finance.dart';
+import 'package:diauno/features/finance/presentation/finance_screens.dart';
 import 'package:diauno/features/home/application/home_controller.dart';
 
 /// Repositorio falso: nunca toca la red. Mantiene coherentes el getter de
@@ -141,6 +145,7 @@ class _Harness {
 Future<_Harness> _pumpApp(
   WidgetTester tester, {
   FakeAuthRepository? repository,
+  List<Override> overrides = const [],
 }) async {
   final repo = repository ?? FakeAuthRepository();
   addTearDown(repo.dispose);
@@ -162,6 +167,7 @@ Future<_Harness> _pumpApp(
           gardenEvents: const [],
         ),
       ),
+      ...overrides,
     ],
   );
   addTearDown(container.dispose);
@@ -407,6 +413,34 @@ void main() {
     expect(h.router.state.uri.path, '/auth/welcome');
     expect(find.text('Iniciar sesión'), findsOneWidget);
   });
+
+  testWidgets(
+    '17. la ruta de nueva suscripción no se confunde con la de edición',
+    (tester) async {
+      final h = await _pumpApp(
+        tester,
+        overrides: [
+          subscriptionsProvider.overrideWith(
+            (ref) async => const <Subscription>[],
+          ),
+        ],
+      );
+      h.repo.signedIn = true;
+      await tester.pumpAndSettle();
+      expect(h.router.state.uri.path, '/home');
+
+      h.router.go('/shared/subscriptions/new');
+      await tester.pumpAndSettle();
+
+      expect(h.router.state.uri.path, '/shared/subscriptions/new');
+      expect(find.text('Nueva suscripción'), findsOneWidget);
+      expect(find.text('Editar suscripción'), findsNothing);
+      final screen = tester.widget<SubscriptionFormScreen>(
+        find.byType(SubscriptionFormScreen),
+      );
+      expect(screen.subscriptionId, isNull);
+    },
+  );
 
   testWidgets('14. la recuperación conserva su ruta especial', (tester) async {
     final h = await _pumpApp(tester);

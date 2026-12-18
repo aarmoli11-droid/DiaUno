@@ -37,4 +37,14 @@ void main() {
       expect(insert['end_date'], '2026-12-31');
     },
   );
+
+  test('Date.tryParse rechaza fechas de calendario imposibles', () {
+    expect(Date.tryParse('2026-02-30'), isNull);
+    expect(Date.tryParse('2026-04-31'), isNull);
+    expect(Date.tryParse('2025-02-29'), isNull);
+    expect(Date.tryParse('2026-13-01'), isNull);
+    expect(Date.tryParse('2026-01-32'), isNull);
+    expect(Date.tryParse('2026-02-28'), const Date(2026, 2, 28));
+    expect(Date.tryParse('2024-02-29'), const Date(2024, 2, 29));
+  });
 }

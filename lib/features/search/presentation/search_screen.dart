@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/theme/tokens.dart';
 import '../../../shared/widgets/async_view.dart';
+import '../../../shared/widgets/skeleton.dart';
 import '../application/search_controller.dart';
 import '../data/search_repository.dart';
 
@@ -66,7 +67,15 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 Expanded(
                   child: AsyncView(
                     value: results,
+                    onRetry: () => ref.invalidate(searchResultsProvider(_term)),
                     empty: (list) => list.isEmpty,
+                    skeleton: const SkeletonList(itemCount: 5),
+                    emptyBuilder: (context) => const EmptyState(
+                      icon: Icons.search_off,
+                      title: 'Sin resultados',
+                      message:
+                          'Prueba con otras palabras o revisa la ortografía.',
+                    ),
                     builder: (context, hits) => ListView.separated(
                       itemCount: hits.length,
                       separatorBuilder: (_, _) => const Divider(height: 1),

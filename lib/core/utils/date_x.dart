@@ -42,7 +42,15 @@ class Date implements Comparable<Date> {
     final d = int.tryParse(parts[2]);
     if (y == null || m == null || d == null) return null;
     if (m < 1 || m > 12 || d < 1 || d > 31) return null;
-    return Date(y, m, d);
+    // Rechaza fechas de calendario imposibles (por ejemplo 2026-02-30) en
+    // lugar de dejar que DateTime las normalice silenciosamente al mes
+    // siguiente.
+    final date = Date(y, m, d);
+    final normalized = date.toDateTime();
+    if (normalized.year != y || normalized.month != m || normalized.day != d) {
+      return null;
+    }
+    return date;
   }
 
   DateTime toDateTime() => DateTime(year, month, day);

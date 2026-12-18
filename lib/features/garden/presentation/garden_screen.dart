@@ -7,6 +7,7 @@ import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/date_x.dart';
 import '../../../shared/widgets/async_view.dart';
+import '../../../shared/widgets/skeleton.dart';
 import '../../projects/application/projects_controller.dart';
 import '../application/garden_controller.dart';
 import '../domain/garden.dart';
@@ -50,6 +51,7 @@ class GardenScreen extends ConsumerWidget {
                   AsyncView(
                     value: events,
                     onRetry: () => ref.invalidate(gardenEventsProvider(null)),
+                    skeleton: const SkeletonDashboard(),
                     builder: (context, gardenEvents) {
                       // Las tareas personales no tienen proyecto: se agrupan
                       // bajo null y siguen sumando al total del jardín.
@@ -84,7 +86,21 @@ class GardenScreen extends ConsumerWidget {
                           const SizedBox(height: AppSpacing.md),
                           AsyncView(
                             value: projects,
+                            onRetry: () => ref.invalidate(projectsProvider),
                             empty: (list) => list.isEmpty,
+                            skeleton: const SkeletonList(
+                              itemCount: 3,
+                              dense: true,
+                            ),
+                            emptyBuilder: (context) => Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: AppSpacing.sm,
+                              ),
+                              child: Text(
+                                'Sin proyectos todavía.',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
                             builder: (context, projectList) => Column(
                               children: projectList.map((project) {
                                 final points = byProject[project.id] ?? 0;

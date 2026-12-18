@@ -31,12 +31,10 @@ class HomeData {
   final List<GardenEvent> gardenEvents;
 }
 
-Future<T> _safe<T>(Future<T> future, T fallback) =>
-    future.catchError((_) => fallback);
-
 final homeDataProvider = FutureProvider<HomeData>((ref) async {
   // Cualquier mutación compartida (tarea, proyecto o finanza) fuerza una
-  // recarga del resumen del inicio.
+  // recarga del resumen del inicio. Un fallo se propaga para que la pantalla
+  // muestre error con reintento en lugar de un vacío falso.
   ref.watch(appDataRevisionProvider);
   final today = Date.today();
   final tasksRepo = ref.watch(tasksRepositoryProvider);
@@ -46,18 +44,12 @@ final homeDataProvider = FutureProvider<HomeData>((ref) async {
   final gardenRepo = ref.watch(gardenRepositoryProvider);
 
   final results = await Future.wait<Object>([
-    _safe(projectsRepo.listProjects(), <Project>[]),
-    _safe(
-      tasksRepo.listOccurrences(from: today, to: today),
-      <TaskOccurrence>[],
-    ),
-    _safe(
-      tasksRepo.listOccurrences(from: today.addDays(1), to: today.addDays(14)),
-      <TaskOccurrence>[],
-    ),
-    _safe(agendaRepo.listEvents(today, today.addDays(14)), <AgendaEvent>[]),
-    _safe(financeRepo.listSubscriptions(), <Subscription>[]),
-    _safe(gardenRepo.listEvents(), <GardenEvent>[]),
+    projectsRepo.listProjects(),
+    tasksRepo.listOccurrences(from: today, to: today),
+    tasksRepo.listOccurrences(from: today.addDays(1), to: today.addDays(14)),
+    agendaRepo.listEvents(today, today.addDays(14)),
+    financeRepo.listSubscriptions(),
+    gardenRepo.listEvents(),
   ]);
 
   final subscriptions = results[4] as List<Subscription>;

@@ -6,6 +6,7 @@ import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/money_x.dart';
 import '../../../shared/widgets/async_view.dart';
+import '../../../shared/widgets/skeleton.dart';
 import '../../finance/application/finance_controller.dart';
 import '../../finance/domain/finance.dart';
 
@@ -74,19 +75,19 @@ class SharedScreen extends ConsumerWidget {
                     value: subscriptions,
                     onRetry: () => ref.invalidate(subscriptionsProvider),
                     empty: (list) => list.isEmpty,
+                    skeleton: const SkeletonCards(itemCount: 3),
+                    emptyBuilder: (context) => const EmptyState(
+                      icon: Icons.autorenew,
+                      title: 'Sin suscripciones',
+                      message:
+                          'Registra un servicio compartido para repartir su coste.',
+                    ),
                     builder: (context, list) => Column(
                       children: list
                           .map((s) => _SubscriptionTile(subscription: s))
                           .toList(),
                     ),
                   ),
-                  if (subscriptions.value?.isEmpty ?? true)
-                    const EmptyState(
-                      icon: Icons.autorenew,
-                      title: 'Sin suscripciones',
-                      message:
-                          'Registra un servicio compartido para repartir su coste.',
-                    ),
                 ],
               ),
             ),

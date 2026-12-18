@@ -3,11 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/errors/app_failure.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/date_x.dart';
 import '../../../core/utils/money_x.dart';
 import '../../../shared/widgets/async_view.dart';
+import '../../../shared/widgets/skeleton.dart';
 import '../../agenda/data/agenda_repository.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../finance/domain/finance.dart';
@@ -62,118 +64,124 @@ class HomeScreen extends ConsumerWidget {
                   AsyncView(
                     value: ref.watch(homeDataProvider),
                     onRetry: () => ref.invalidate(homeDataProvider),
-                    builder: (context, data) => Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _TodayProgress(data: data),
-                        const SizedBox(height: AppSpacing.xl),
-                        _SectionHeader(
-                          title: 'Para hoy',
-                          action: 'Ver agenda',
-                          onAction: () => context.go('/agenda'),
-                        ),
-                        if (data.todayTasks.isEmpty && data.events.isEmpty)
-                          const EmptyState(
-                            icon: Icons.check_circle_outline,
-                            title: 'Día despejado',
-                            message:
-                                'No tienes tareas ni eventos programados para hoy.',
-                          )
-                        else
-                          Column(
-                            children: [
-                              ...data.todayTasks
-                                  .take(5)
+                    skeleton: const SkeletonDashboard(),
+                    builder: (context, data) {
+                      final todayEvents = data.events.where(_isToday).toList();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _TodayProgress(
+                            data: data,
+                            todayEventsCount: todayEvents.length,
+                          ),
+                          const SizedBox(height: AppSpacing.xl),
+                          _SectionHeader(
+                            title: 'Para hoy',
+                            action: 'Ver agenda',
+                            onAction: () => context.go('/agenda'),
+                          ),
+                          if (data.todayTasks.isEmpty && todayEvents.isEmpty)
+                            const EmptyState(
+                              icon: Icons.check_circle_outline,
+                              title: 'Día despejado',
+                              message:
+                                  'No tienes tareas ni eventos programados para hoy.',
+                            )
+                          else
+                            Column(
+                              children: [
+                                ...data.todayTasks
+                                    .take(5)
+                                    .map(
+                                      (o) => _TaskRow(occurrence: o, ref: ref),
+                                    ),
+                                ...todayEvents
+                                    .take(3)
+                                    .map((e) => _EventRow(event: e)),
+                              ],
+                            ),
+                          const SizedBox(height: AppSpacing.xl),
+                          _SectionHeader(
+                            title: 'Tus proyectos',
+                            action: 'Todos',
+                            onAction: () => context.go('/projects'),
+                          ),
+                          if (data.projects.isEmpty)
+                            const EmptyState(
+                              icon: Icons.grid_view_outlined,
+                              title: 'Aún no hay proyectos',
+                              message:
+                                  'Crea tu primer proyecto para empezar a organizarte.',
+                            )
+                          else
+                            Wrap(
+                              spacing: AppSpacing.md,
+                              runSpacing: AppSpacing.md,
+                              children: data.projects
+                                  .take(4)
                                   .map(
-                                    (o) => _TaskRow(occurrence: o, ref: ref),
-                                  ),
-                              ...data.events
-                                  .where((e) => _isToday(e))
-                                  .take(3)
-                                  .map((e) => _EventRow(event: e)),
-                            ],
+                                    (p) => SizedBox(
+                                      width: _cardWidth(context),
+                                      child: _ProjectTile(project: p),
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
+                          const SizedBox(height: AppSpacing.xl),
+                          _SectionHeader(
+                            title: 'Próximos pagos',
+                            action: 'Finanzas',
+                            onAction: () => context.push('/finance'),
                           ),
-                        const SizedBox(height: AppSpacing.xl),
-                        _SectionHeader(
-                          title: 'Tus proyectos',
-                          action: 'Todos',
-                          onAction: () => context.go('/projects'),
-                        ),
-                        if (data.projects.isEmpty)
-                          const EmptyState(
-                            icon: Icons.grid_view_outlined,
-                            title: 'Aún no hay proyectos',
-                            message:
-                                'Crea tu primer proyecto para empezar a organizarte.',
-                          )
-                        else
-                          Wrap(
-                            spacing: AppSpacing.md,
-                            runSpacing: AppSpacing.md,
-                            children: data.projects
-                                .take(4)
-                                .map(
-                                  (p) => SizedBox(
-                                    width: _cardWidth(context),
-                                    child: _ProjectTile(project: p),
-                                  ),
-                                )
-                                .toList(),
+                          if (data.upcomingPayments.isEmpty)
+                            const EmptyState(
+                              icon: Icons.payments_outlined,
+                              title: 'Sin pagos próximos',
+                              message:
+                                  'Cuando registres suscripciones compartidas aparecerán aquí.',
+                            )
+                          else
+                            Column(
+                              children: data.upcomingPayments
+                                  .map((s) => _PaymentRow(subscription: s))
+                                  .toList(),
+                            ),
+                          const SizedBox(height: AppSpacing.xl),
+                          _SectionHeader(
+                            title: 'Tu jardín',
+                            action: 'Abrir',
+                            onAction: () => context.go('/garden'),
                           ),
-                        const SizedBox(height: AppSpacing.xl),
-                        _SectionHeader(
-                          title: 'Próximos pagos',
-                          action: 'Finanzas',
-                          onAction: () => context.push('/finance'),
-                        ),
-                        if (data.upcomingPayments.isEmpty)
-                          const EmptyState(
-                            icon: Icons.payments_outlined,
-                            title: 'Sin pagos próximos',
-                            message:
-                                'Cuando registres suscripciones compartidas aparecerán aquí.',
-                          )
-                        else
-                          Column(
-                            children: data.upcomingPayments
-                                .map((s) => _PaymentRow(subscription: s))
-                                .toList(),
+                          _GardenSummary(events: data.gardenEvents),
+                          const SizedBox(height: AppSpacing.xl),
+                          _SectionHeader(
+                            title: 'Más adelante',
+                            action: 'Agenda',
+                            onAction: () => context.go('/agenda'),
                           ),
-                        const SizedBox(height: AppSpacing.xl),
-                        _SectionHeader(
-                          title: 'Tu jardín',
-                          action: 'Abrir',
-                          onAction: () => context.go('/garden'),
-                        ),
-                        _GardenSummary(events: data.gardenEvents),
-                        const SizedBox(height: AppSpacing.xl),
-                        _SectionHeader(
-                          title: 'Más adelante',
-                          action: 'Agenda',
-                          onAction: () => context.go('/agenda'),
-                        ),
-                        if (data.upcomingTasks.isEmpty)
-                          const EmptyState(
-                            icon: Icons.event_available_outlined,
-                            title: 'Nada pendiente',
-                            message:
-                                'No hay tareas programadas para los próximos días.',
-                          )
-                        else
-                          Column(
-                            children: data.upcomingTasks
-                                .take(4)
-                                .map(
-                                  (o) => _TaskRow(
-                                    occurrence: o,
-                                    ref: ref,
-                                    showDate: true,
-                                  ),
-                                )
-                                .toList(),
-                          ),
-                      ],
-                    ),
+                          if (data.upcomingTasks.isEmpty)
+                            const EmptyState(
+                              icon: Icons.event_available_outlined,
+                              title: 'Nada pendiente',
+                              message:
+                                  'No hay tareas programadas para los próximos días.',
+                            )
+                          else
+                            Column(
+                              children: data.upcomingTasks
+                                  .take(4)
+                                  .map(
+                                    (o) => _TaskRow(
+                                      occurrence: o,
+                                      ref: ref,
+                                      showDate: true,
+                                    ),
+                                  )
+                                  .toList(),
+                            ),
+                        ],
+                      );
+                    },
                   ),
                 ],
               ),
@@ -190,10 +198,13 @@ class HomeScreen extends ConsumerWidget {
   }
 }
 
-bool _isToday(AgendaEvent event) =>
-    event.startsAt.year == DateTime.now().year &&
-    event.startsAt.month == DateTime.now().month &&
-    event.startsAt.day == DateTime.now().day;
+bool _isToday(AgendaEvent event) {
+  final now = DateTime.now();
+  final local = event.startsAt.toLocal();
+  return local.year == now.year &&
+      local.month == now.month &&
+      local.day == now.day;
+}
 
 double _cardWidth(BuildContext context) {
   final width = MediaQuery.sizeOf(context).width;
@@ -202,9 +213,10 @@ double _cardWidth(BuildContext context) {
 }
 
 class _TodayProgress extends StatelessWidget {
-  const _TodayProgress({required this.data});
+  const _TodayProgress({required this.data, required this.todayEventsCount});
 
   final HomeData data;
+  final int todayEventsCount;
 
   @override
   Widget build(BuildContext context) {
@@ -255,7 +267,7 @@ class _TodayProgress extends StatelessWidget {
             Text(
               total == 0
                   ? 'Añade una tarea para empezar el día.'
-                  : '$done de $total tareas completadas · ${data.events.length} evento(s) hoy',
+                  : '$done de $total tareas completadas · $todayEventsCount evento(s) hoy',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
@@ -356,7 +368,18 @@ class _TaskRow extends ConsumerWidget {
                           occurrence.id,
                           done ? TaskStatus.pending : TaskStatus.completed,
                         );
-                  } catch (_) {}
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'No se pudo actualizar la tarea: '
+                            '${errorMessageFor(e)}',
+                          ),
+                        ),
+                      );
+                    }
+                  }
                 },
               ),
             ),
@@ -417,7 +440,7 @@ class _EventRow extends StatelessWidget {
       subtitle: Text(
         event.allDay
             ? 'Todo el día'
-            : DateFormat('HH:mm').format(event.startsAt),
+            : DateFormat('HH:mm').format(event.startsAt.toLocal()),
       ),
       onTap: () => context.push('/agenda/events/${event.id}'),
     );

@@ -6,6 +6,7 @@ import '../../../core/errors/app_failure.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/date_x.dart';
 import '../../../shared/widgets/async_view.dart';
+import '../../../shared/widgets/skeleton.dart';
 import '../application/tasks_controller.dart';
 import '../domain/task.dart';
 
@@ -216,6 +217,15 @@ class _TaskEditScreenState extends ConsumerState<TaskEditScreen> {
       value: occurrenceAsync,
       onRetry: () =>
           ref.invalidate(taskDetailOccurrenceProvider(widget.occurrenceId)),
+      skeleton: Scaffold(
+        appBar: AppBar(title: const Text('Editar tarea')),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: const SkeletonForm(fieldCount: 4),
+          ),
+        ),
+      ),
       builder: (context, occurrence) {
         if (occurrence == null) {
           return Scaffold(

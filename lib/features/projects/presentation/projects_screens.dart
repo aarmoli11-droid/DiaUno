@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +10,7 @@ import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/date_x.dart';
 import '../../../shared/widgets/async_view.dart';
+import '../../../shared/widgets/skeleton.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../tasks/application/tasks_controller.dart';
 import '../../tasks/domain/task.dart';
@@ -181,6 +184,21 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                     empty: (list) => list
                         .where((p) => _showArchived || !p.isArchived)
                         .isEmpty,
+                    skeleton: const SkeletonCards(itemCount: 4, grid: true),
+                    emptyBuilder: (context) =>
+                        (projects.value?.isEmpty ?? false)
+                        ? const EmptyState(
+                            icon: Icons.grid_view_outlined,
+                            title: 'Empieza con un proyecto',
+                            message:
+                                'Agrupa tareas, pagos y personas alrededor de un objetivo.',
+                          )
+                        : const EmptyState(
+                            icon: Icons.archive_outlined,
+                            title: 'Sin proyectos activos',
+                            message:
+                                'Todos tus proyectos están archivados. Activa el botón de archivados para verlos.',
+                          ),
                     builder: (context, list) {
                       final visible = list
                           .where((p) => _showArchived || !p.isArchived)
@@ -194,13 +212,6 @@ class _ProjectsScreenState extends ConsumerState<ProjectsScreen> {
                       );
                     },
                   ),
-                  if (projects.value?.isEmpty ?? true)
-                    const EmptyState(
-                      icon: Icons.grid_view_outlined,
-                      title: 'Empieza con un proyecto',
-                      message:
-                          'Agrupa tareas, pagos y personas alrededor de un objetivo.',
-                    ),
                 ],
               ),
             ),
@@ -356,6 +367,21 @@ class _ProjectDetailScreenState extends ConsumerState<ProjectDetailScreen> {
     return AsyncView(
       value: detail,
       onRetry: () => ref.invalidate(projectDetailProvider(widget.projectId)),
+      skeleton: Scaffold(
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: AppSpacing.contentMaxWidth,
+                ),
+                child: const SkeletonDetail(),
+              ),
+            ),
+          ),
+        ),
+      ),
       builder: (context, project) => Scaffold(
         body: DefaultTabController(
           length: 4,
@@ -444,6 +470,17 @@ class _ProjectTasks extends ConsumerWidget {
       value: occurrences,
       onRetry: () => ref.invalidate(taskOccurrencesProvider),
       empty: (list) => list.isEmpty,
+      skeleton: const SkeletonList(
+        itemCount: 5,
+        padding: EdgeInsets.all(AppSpacing.lg),
+      ),
+      emptyBuilder: (context) => const SingleChildScrollView(
+        child: EmptyState(
+          icon: Icons.checklist_outlined,
+          title: 'Sin tareas',
+          message: 'Este proyecto aún no tiene tareas en el rango visible.',
+        ),
+      ),
       builder: (context, list) => ListView.separated(
         padding: const EdgeInsets.all(AppSpacing.lg),
         itemCount: list.length,
@@ -464,7 +501,17 @@ class _ProjectTasks extends ConsumerWidget {
                             ? TaskStatus.pending
                             : TaskStatus.completed,
                       );
-                } catch (_) {}
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'No se pudo actualizar la tarea: ${_safeError(e)}',
+                        ),
+                      ),
+                    );
+                  }
+                }
               },
             ),
             title: Text(
@@ -499,6 +546,10 @@ class _MembersTab extends ConsumerWidget {
     return AsyncView(
       value: members,
       onRetry: () => ref.invalidate(projectMembersProvider(project.id)),
+      skeleton: const SkeletonList(
+        itemCount: 4,
+        padding: EdgeInsets.all(AppSpacing.lg),
+      ),
       builder: (context, list) => ListView(
         padding: const EdgeInsets.all(AppSpacing.lg),
         children: [
@@ -526,7 +577,18 @@ class _MembersTab extends ConsumerWidget {
                           await ref
                               .read(projectActionsProvider.notifier)
                               .setMemberRole(project.id, m.$1, value);
-                        } catch (_) {}
+                        } catch (e) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'No se pudo cambiar el rol: '
+                                  '${_safeError(e)}',
+                                ),
+                              ),
+                            );
+                          }
+                        }
                       },
                     )
                   : StatusChip(label: m.$3.name, tone: StateTone.accent),
@@ -535,7 +597,7 @@ class _MembersTab extends ConsumerWidget {
           if (canManage) ...[
             const SizedBox(height: AppSpacing.lg),
             OutlinedButton.icon(
-              onPressed: () => _invite(context, ref, project.id),
+              onPressed: () => _invite(context, project.id),
               icon: const Icon(Icons.person_add_alt_1_outlined),
               label: const Text('Invitar colaborador'),
             ),
@@ -546,94 +608,202 @@ class _MembersTab extends ConsumerWidget {
   }
 }
 
-Future<void> _invite(
-  BuildContext context,
-  WidgetRef ref,
-  String projectId,
-) async {
-  final query = TextEditingController();
-  List<(String id, String name)> results = [];
-  (String, ProjectRole)? selected;
-  String? error;
-  await showDialog(
+Future<void> _invite(BuildContext context, String projectId) {
+  return showDialog<void>(
     context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (context, setState) => AlertDialog(
-        title: const ProjectDialogTitle(text: 'Invitar a un proyecto'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: query,
-                decoration: const InputDecoration(
-                  labelText: 'Buscar por nombre visible',
-                  prefixIcon: Icon(Icons.search),
-                ),
-                onChanged: (value) async {
-                  try {
-                    final found = await ref
-                        .read(projectExtrasRepositoryProvider)
-                        .searchProfiles(value);
-                    setState(() => results = found);
-                  } catch (_) {}
-                },
+    builder: (_) => _InviteDialog(projectId: projectId),
+  );
+}
+
+/// Diálogo de invitación con estado propio: controlador liberado al cerrar,
+/// búsqueda con espera corta y descarte de respuestas antiguas.
+class _InviteDialog extends ConsumerStatefulWidget {
+  const _InviteDialog({required this.projectId});
+
+  final String projectId;
+
+  @override
+  ConsumerState<_InviteDialog> createState() => _InviteDialogState();
+}
+
+class _InviteDialogState extends ConsumerState<_InviteDialog> {
+  final _query = TextEditingController();
+  Timer? _debounce;
+  int _searchSeq = 0;
+  List<(String id, String name)> _results = [];
+  (String, ProjectRole)? _selected;
+  bool _searching = false;
+  bool _saving = false;
+  String? _searchError;
+  String? _error;
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _query.dispose();
+    super.dispose();
+  }
+
+  void _onQueryChanged(String _) {
+    _debounce?.cancel();
+    final query = _query.text.trim();
+    _searchSeq++;
+    if (query.length < 2) {
+      setState(() {
+        _results = [];
+        _selected = null;
+        _searching = false;
+        _searchError = null;
+      });
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) _search(query);
+    });
+  }
+
+  Future<void> _search(String rawQuery) async {
+    final query = rawQuery.trim();
+    if (query.length < 2) return;
+    final seq = ++_searchSeq;
+    setState(() {
+      _searching = true;
+      _searchError = null;
+      _error = null;
+    });
+    try {
+      final found = await ref
+          .read(projectExtrasRepositoryProvider)
+          .searchProfiles(query);
+      if (!mounted || seq != _searchSeq) return;
+      setState(() {
+        _results = found;
+        _searching = false;
+        if (_selected != null && !found.any((p) => p.$1 == _selected!.$1)) {
+          _selected = null;
+        }
+      });
+    } catch (e) {
+      if (!mounted || seq != _searchSeq) return;
+      setState(() {
+        _results = [];
+        _selected = null;
+        _searching = false;
+        _searchError = _safeError(e);
+      });
+    }
+  }
+
+  Future<void> _submit() async {
+    final selected = _selected;
+    if (selected == null || _saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await ref
+          .read(projectActionsProvider.notifier)
+          .addMember(widget.projectId, selected.$1, selected.$2);
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) setState(() => _error = _safeError(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final selected = _selected;
+    final validSelection =
+        selected != null && _results.any((p) => p.$1 == selected.$1);
+    return AlertDialog(
+      title: const ProjectDialogTitle(text: 'Invitar a un proyecto'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _query,
+              decoration: const InputDecoration(
+                labelText: 'Buscar por nombre visible',
+                prefixIcon: Icon(Icons.search),
               ),
-              const SizedBox(height: AppSpacing.md),
-              if (results.isNotEmpty)
-                DropdownButtonFormField<(String, ProjectRole)>(
-                  decoration: const InputDecoration(labelText: 'Persona y rol'),
-                  items: [
-                    for (final person in results)
-                      for (final role in [
-                        ProjectRole.admin,
-                        ProjectRole.collaborator,
-                        ProjectRole.viewer,
-                      ])
-                        DropdownMenuItem(
-                          value: (person.$1, role),
-                          child: Text('${person.$2} · ${role.name}'),
-                        ),
-                  ],
-                  onChanged: (v) => setState(() => selected = v),
-                ),
-              if (error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: AppSpacing.md),
-                  child: Text(
-                    error!,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: paletteFor(context).error,
-                    ),
+              onChanged: _onQueryChanged,
+            ),
+            if (_searching)
+              const Padding(
+                padding: EdgeInsets.only(top: AppSpacing.sm),
+                child: LinearProgressIndicator(),
+              ),
+            if (_searchError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.sm),
+                child: Text(
+                  _searchError!,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: paletteFor(context).error,
                   ),
                 ),
-            ],
-          ),
+              ),
+            const SizedBox(height: AppSpacing.md),
+            if (_results.isNotEmpty)
+              DropdownButtonFormField<(String, ProjectRole)>(
+                key: ValueKey(
+                  'invite-picker-${validSelection ? selected.$1 : 'none'}-'
+                  '${_results.map((p) => p.$1).join(',')}',
+                ),
+                initialValue: validSelection ? selected : null,
+                decoration: const InputDecoration(labelText: 'Persona y rol'),
+                items: [
+                  for (final person in _results)
+                    for (final role in [
+                      ProjectRole.admin,
+                      ProjectRole.collaborator,
+                      ProjectRole.viewer,
+                    ])
+                      DropdownMenuItem(
+                        value: (person.$1, role),
+                        child: Text('${person.$2} · ${role.name}'),
+                      ),
+                ],
+                onChanged: (v) => setState(() {
+                  _selected = v;
+                  _error = null;
+                }),
+              ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.md),
+                child: Text(
+                  _error!,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: paletteFor(context).error,
+                  ),
+                ),
+              ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: selected == null
-                ? null
-                : () async {
-                    try {
-                      await ref
-                          .read(projectActionsProvider.notifier)
-                          .addMember(projectId, selected!.$1, selected!.$2);
-                      if (dialogContext.mounted) Navigator.pop(dialogContext);
-                    } catch (e) {
-                      setState(() => error = _safeError(e));
-                    }
-                  },
-            child: const Text('Añadir'),
-          ),
-        ],
       ),
-    ),
-  );
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: !validSelection || _saving ? null : _submit,
+          child: _saving
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Añadir'),
+        ),
+      ],
+    );
+  }
 }
 
 class _ToolsTab extends ConsumerWidget {
@@ -647,6 +817,10 @@ class _ToolsTab extends ConsumerWidget {
     return AsyncView(
       value: tools,
       onRetry: () => ref.invalidate(projectToolsProvider(project.id)),
+      skeleton: const SkeletonList(
+        itemCount: 4,
+        padding: EdgeInsets.all(AppSpacing.lg),
+      ),
       builder: (context, list) => ListView(
         padding: const EdgeInsets.all(AppSpacing.lg),
         children: [
@@ -1131,6 +1305,17 @@ class _ActivityTab extends ConsumerWidget {
       value: activity,
       onRetry: () => ref.invalidate(projectActivityProvider(project.id)),
       empty: (list) => list.isEmpty,
+      skeleton: const SkeletonList(
+        itemCount: 5,
+        padding: EdgeInsets.all(AppSpacing.lg),
+      ),
+      emptyBuilder: (context) => const SingleChildScrollView(
+        child: EmptyState(
+          icon: Icons.history,
+          title: 'Sin actividad',
+          message: 'Los cambios del proyecto aparecerán aquí.',
+        ),
+      ),
       builder: (context, list) => ListView.separated(
         padding: const EdgeInsets.all(AppSpacing.lg),
         itemCount: list.length,

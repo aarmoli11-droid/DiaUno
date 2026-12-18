@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/brand.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/tokens.dart';
+import '../../../shared/widgets/skeleton.dart';
 import '../../auth/application/auth_controller.dart';
 import '../application/settings_controller.dart';
 
@@ -20,6 +21,7 @@ class ProfileScreen extends ConsumerWidget {
     final profile = ref.watch(profileProvider);
     final user = ref.watch(currentUserProvider);
     final signingOut = ref.watch(authActionsProvider);
+    final profileLoading = profile.isLoading && !profile.hasValue;
     final displayName =
         profile.value?.displayName ??
         (user?.userMetadata ?? const {})['display_name'] as String? ??
@@ -54,16 +56,30 @@ class ProfileScreen extends ConsumerWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                displayName,
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                              if (user?.email case final email?)
-                                Text(
-                                  email,
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(color: p.textSecondary),
+                              if (profileLoading) ...[
+                                const SkeletonLine(
+                                  widthFactor: 0.55,
+                                  height: 14,
                                 ),
+                                const SizedBox(height: 8),
+                                const SkeletonLine(
+                                  widthFactor: 0.72,
+                                  height: 10,
+                                ),
+                              ] else ...[
+                                Text(
+                                  displayName,
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.titleMedium,
+                                ),
+                                if (user?.email case final email?)
+                                  Text(
+                                    email,
+                                    style: Theme.of(context).textTheme.bodySmall
+                                        ?.copyWith(color: p.textSecondary),
+                                  ),
+                              ],
                             ],
                           ),
                         ),

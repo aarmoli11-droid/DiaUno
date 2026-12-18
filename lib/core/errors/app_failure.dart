@@ -144,3 +144,9 @@ AppFailure mapPostgrestError(Object error, [String? rawMessage]) {
   }
   return const ServerFailure(_genericMessage);
 }
+
+/// Mensaje seguro para mostrar al usuario ante un error de carga/guardado.
+String errorMessageFor(Object error) {
+  if (error is AppFailure) return error.message;
+  return mapPostgrestError(error).message;
+}

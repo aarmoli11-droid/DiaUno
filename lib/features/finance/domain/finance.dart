@@ -127,6 +127,20 @@ class Transaction {
     'subscription_id': subscriptionId,
     'reference': reference,
   };
+
+  /// Actualización parcial de un movimiento existente.
+  ///
+  /// Sólo incluye los campos editables del formulario. Nunca envía `id`,
+  /// `owner_id`, `created_by`, `amount` (inmutable por trigger), `currency`,
+  /// ni relaciones (`project_id`, `subscription_id`) o metadatos (`due_date`,
+  /// `reference`) que no se editan aquí.
+  Map<String, dynamic> toUpdate() => {
+    'type': type.value,
+    'category': category,
+    'description': description,
+    'occurred_on': occurredOn.iso,
+    'payment_status': paymentStatus.value,
+  };
 }
 
 class Subscription {
@@ -252,18 +266,25 @@ List<DistributionShare> calculateDistribution({
           .toList();
 
     case DistributionMode.equal:
-      final raw = total / entries.length;
-      final per = (raw * 100).roundToDouble() / 100;
-      var remaining =
-          (total * 100).round() - (per * 100).round() * entries.length;
-      return entries.map((e) {
-        var amount = per;
-        if (remaining > 0) {
-          amount += 0.01;
-          remaining--;
-        }
-        return DistributionShare(e.$1, 1, amount);
-      }).toList();
+      // Reparto entero en céntimos: el total se cubre exactamente y el
+      // sobrante se asigna de uno en uno a las primeras participaciones.
+      final cents = (total * 100).round();
+      if (cents < entries.length) {
+        throw ValidationFailure(
+          'El importe es demasiado pequeño para repartirlo entre '
+          '${entries.length} partes.',
+        );
+      }
+      final base = cents ~/ entries.length;
+      final extra = cents % entries.length;
+      return [
+        for (var i = 0; i < entries.length; i++)
+          DistributionShare(
+            entries[i].$1,
+            1,
+            (base + (i < extra ? 1 : 0)) / 100,
+          ),
+      ];
   }
 }
 

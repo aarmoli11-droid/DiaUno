@@ -37,6 +37,29 @@ void main() {
       expect(sum, closeTo(10, 0.001));
     });
 
+    test('partes iguales reparte céntimos enteros sin perder dinero', () {
+      final shares = calculateDistribution(
+        total: 2,
+        mode: DistributionMode.equal,
+        entries: [('A', 1), ('B', 1), ('C', 1)],
+      );
+      expect(shares.map((s) => s.amount), [0.67, 0.67, 0.66]);
+      final sum = shares.fold<double>(0, (a, s) => a + s.amount);
+      expect(sum, closeTo(2, 0.001));
+      expect(shares.every((s) => s.value == 1), isTrue);
+    });
+
+    test('partes iguales exige al menos un céntimo por parte', () {
+      expect(
+        () => calculateDistribution(
+          total: 0.02,
+          mode: DistributionMode.equal,
+          entries: [('A', 1), ('B', 1), ('C', 1)],
+        ),
+        throwsA(isA<ValidationFailure>()),
+      );
+    });
+
     test('porcentajes redondean a céntimos', () {
       final shares = calculateDistribution(
         total: 100,

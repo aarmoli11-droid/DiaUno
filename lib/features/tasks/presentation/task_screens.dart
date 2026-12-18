@@ -3,11 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../core/errors/app_failure.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/date_x.dart';
 import '../../../core/utils/money_x.dart';
 import '../../../shared/widgets/async_view.dart';
+import '../../../shared/widgets/skeleton.dart';
 import '../../projects/application/projects_controller.dart';
 import '../../time/application/time_controller.dart';
 import '../application/tasks_controller.dart';
@@ -92,7 +94,7 @@ class _TaskFormScreenState extends ConsumerState<TaskFormScreen> {
       }
       if (mounted) context.pop();
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = errorMessageFor(e));
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -181,7 +183,8 @@ class _TaskFormScreenState extends ConsumerState<TaskFormScreen> {
                         ],
                         onChanged: (v) => setState(() => _projectId = v),
                       ),
-                      loading: () => const LinearProgressIndicator(),
+                      loading: () =>
+                          const SkeletonBox(height: 56, radius: AppRadius.sm),
                       error: (_, _) => Text(
                         'No se pudieron cargar los proyectos.',
                         style: TextStyle(color: p.error),
@@ -324,6 +327,20 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
       value: occurrenceAsync,
       onRetry: () =>
           ref.invalidate(taskDetailOccurrenceProvider(widget.occurrenceId)),
+      skeleton: Scaffold(
+        appBar: AppBar(title: const Text('Detalle de tarea')),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: const SkeletonDetail(),
+              ),
+            ),
+          ),
+        ),
+      ),
       builder: (context, occurrence) {
         if (occurrence == null) {
           return Scaffold(
@@ -354,9 +371,14 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                     }
                   } catch (e) {
                     if (context.mounted) {
-                      ScaffoldMessenger.of(
-                        context,
-                      ).showSnackBar(SnackBar(content: Text(e.toString())));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'No se pudo iniciar el temporizador: '
+                            '${errorMessageFor(e)}',
+                          ),
+                        ),
+                      );
                     }
                   }
                 },
@@ -432,7 +454,12 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                           } catch (e) {
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(content: Text(e.toString())),
+                                SnackBar(
+                                  content: Text(
+                                    'No se pudo actualizar la tarea: '
+                                    '${errorMessageFor(e)}',
+                                  ),
+                                ),
                               );
                             }
                           }
@@ -456,7 +483,17 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                       const SizedBox(height: AppSpacing.md),
                       AsyncView(
                         value: ref.watch(taskCommentsProvider(occurrence.id)),
+                        onRetry: () =>
+                            ref.invalidate(taskCommentsProvider(occurrence.id)),
                         empty: (list) => list.isEmpty,
+                        skeleton: const SkeletonList(itemCount: 2, dense: true),
+                        emptyBuilder: (context) => Padding(
+                          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                          child: Text(
+                            'Sin comentarios todavía.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
                         builder: (context, comments) => Column(
                           children: comments
                               .map(
@@ -500,7 +537,18 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                     .read(taskActionsProvider.notifier)
                                     .addComment(occurrence.id, body);
                                 _comment.clear();
-                              } catch (_) {}
+                              } catch (e) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'No se pudo enviar el comentario: '
+                                        '${errorMessageFor(e)}',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              }
                             },
                             icon: const Icon(Icons.send),
                           ),
@@ -514,7 +562,17 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                       const SizedBox(height: AppSpacing.md),
                       AsyncView(
                         value: ref.watch(taskEvidenceProvider(occurrence.id)),
+                        onRetry: () =>
+                            ref.invalidate(taskEvidenceProvider(occurrence.id)),
                         empty: (list) => list.isEmpty,
+                        skeleton: const SkeletonList(itemCount: 2, dense: true),
+                        emptyBuilder: (context) => Padding(
+                          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                          child: Text(
+                            'Sin evidencia adjunta.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
                         builder: (context, files) => Column(
                           children: files
                               .map(
@@ -523,13 +581,39 @@ class _TaskDetailScreenState extends ConsumerState<TaskDetailScreen> {
                                   leading: const Icon(Icons.attach_file),
                                   title: Text(f.$2),
                                   onTap: () async {
-                                    final url = await ref
-                                        .read(tasksRepositoryProvider)
-                                        .signedEvidenceUrl(f.$3);
-                                    await launchUrl(
-                                      Uri.parse(url),
-                                      mode: LaunchMode.externalApplication,
-                                    );
+                                    try {
+                                      final url = await ref
+                                          .read(tasksRepositoryProvider)
+                                          .signedEvidenceUrl(f.$3);
+                                      final opened = await launchUrl(
+                                        Uri.parse(url),
+                                        mode: LaunchMode.externalApplication,
+                                      );
+                                      if (!opened && context.mounted) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                              'No se pudo abrir la evidencia.',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    } catch (e) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(
+                                          context,
+                                        ).showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              'No se pudo abrir la evidencia: '
+                                              '${errorMessageFor(e)}',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    }
                                   },
                                 ),
                               )

@@ -13,6 +13,7 @@ import 'package:diauno/core/utils/date_x.dart';
 import 'package:diauno/features/agenda/presentation/agenda_screen.dart';
 import 'package:diauno/features/auth/application/auth_controller.dart';
 import 'package:diauno/features/finance/application/finance_controller.dart';
+import 'package:diauno/features/finance/domain/finance.dart';
 import 'package:diauno/features/finance/presentation/finance_screens.dart';
 import 'package:diauno/features/projects/application/projects_controller.dart';
 import 'package:diauno/features/projects/domain/project.dart';
@@ -244,7 +245,22 @@ void main() {
           tester,
           const DistributionScreen(sourceType: 'subscription', sourceId: 's1'),
           overrides: [
-            subscriptionsProvider.overrideWith((ref) async => const []),
+            subscriptionsProvider.overrideWith(
+              (ref) async => [
+                Subscription(
+                  id: 's1',
+                  ownerId: 'owner-1',
+                  name: 'Suscripción',
+                  provider: 'Proveedor',
+                  amount: 10,
+                  currency: 'EUR',
+                  billingCycle: BillingCycle.monthly,
+                  status: 'active',
+                  isShared: true,
+                  createdAt: DateTime.utc(2026, 1, 1),
+                ),
+              ],
+            ),
             projectsProvider.overrideWith((ref) async => <Project>[]),
           ],
         );

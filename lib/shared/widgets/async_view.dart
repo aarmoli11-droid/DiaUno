@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/errors/app_failure.dart';
 import '../../core/providers/core_providers.dart';
 import '../../core/theme/tokens.dart';
+import 'skeleton.dart';
 
 class AsyncView<T> extends StatelessWidget {
   const AsyncView({
@@ -11,6 +13,8 @@ class AsyncView<T> extends StatelessWidget {
     required this.builder,
     this.onRetry,
     this.empty,
+    this.emptyBuilder,
+    this.skeleton,
   });
 
   final AsyncValue<T> value;
@@ -18,53 +22,38 @@ class AsyncView<T> extends StatelessWidget {
   final VoidCallback? onRetry;
   final bool Function(T data)? empty;
 
-  @override
-  Widget build(BuildContext context) {
-    return value.when(
-      loading: () => const _LoadingView(),
-      error: (error, stack) =>
-          _ErrorView(message: error.toString(), onRetry: onRetry),
-      data: (data) {
-        if (empty?.call(data) ?? false) {
-          return const SizedBox.shrink();
-        }
-        return builder(context, data);
-      },
-    );
-  }
-}
+  /// Se muestra sólo cuando ya hay datos y [empty] confirma que no hay
+  /// registros; nunca durante la carga inicial.
+  final Widget Function(BuildContext context)? emptyBuilder;
 
-class _LoadingView extends StatelessWidget {
-  const _LoadingView();
+  /// Placeholder de carga inicial. Si se omite se usa una lista skeleton.
+  final Widget? skeleton;
 
   @override
   Widget build(BuildContext context) {
-    final p = paletteFor(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxl),
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 26,
-              height: 26,
-              child: CircularProgressIndicator(
-                strokeWidth: 2.5,
-                color: p.primary,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Text('Cargando…', style: Theme.of(context).textTheme.bodySmall),
-          ],
-        ),
-      ),
-    );
+    // Un error siempre es visible, incluso si es un refresco fallido.
+    if (value.hasError) {
+      return LoadErrorView(
+        message: errorMessageFor(value.error!),
+        onRetry: onRetry,
+      );
+    }
+    // Carga inicial sin datos: skeleton. Si ya había datos (refresco o
+    // invalidación) se conservan visibles abajo.
+    if (!value.hasValue) {
+      return skeleton ?? const SkeletonList();
+    }
+    final data = value.requireValue;
+    if (empty?.call(data) ?? false) {
+      return emptyBuilder?.call(context) ?? const SizedBox.shrink();
+    }
+    return builder(context, data);
   }
 }
 
-class _ErrorView extends StatelessWidget {
-  const _ErrorView({required this.message, this.onRetry});
+/// Error de carga con reintento opcional, reutilizable fuera de [AsyncView].
+class LoadErrorView extends StatelessWidget {
+  const LoadErrorView({super.key, required this.message, this.onRetry});
 
   final String message;
   final VoidCallback? onRetry;
@@ -75,15 +64,18 @@ class _ErrorView extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.all(AppSpacing.xl),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               Icon(Icons.error_outline, color: p.error, size: 20),
               const SizedBox(width: AppSpacing.sm),
-              Text(
-                'No se pudo cargar',
-                style: Theme.of(context).textTheme.titleMedium,
+              Expanded(
+                child: Text(
+                  'No se pudo cargar',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               ),
             ],
           ),

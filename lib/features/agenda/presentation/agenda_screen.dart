@@ -4,10 +4,12 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:table_calendar/table_calendar.dart';
 
+import '../../../core/errors/app_failure.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../../core/theme/tokens.dart';
 import '../../../core/utils/date_x.dart';
 import '../../../shared/widgets/async_view.dart';
+import '../../../shared/widgets/skeleton.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../tasks/application/tasks_controller.dart';
 import '../../tasks/domain/task.dart';
@@ -203,7 +205,24 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                 child: AsyncView(
                   value: events,
+                  onRetry: () => ref.invalidate(
+                    agendaEventsProvider((from: from, to: to)),
+                  ),
                   empty: (_) => dayEvents.isEmpty,
+                  skeleton: const SkeletonList(
+                    itemCount: 2,
+                    dense: true,
+                    padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+                  ),
+                  emptyBuilder: (context) => Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: AppSpacing.sm,
+                    ),
+                    child: Text(
+                      'Sin eventos para este día.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
                   builder: (context, _) => Column(
                     children: dayEvents
                         .map(
@@ -254,7 +273,28 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                 child: AsyncView(
                   value: tasks,
+                  onRetry: () => ref.invalidate(
+                    taskOccurrencesProvider((
+                      from: Date.fromDateTime(_selected),
+                      to: Date.fromDateTime(_selected),
+                      projectId: null,
+                    )),
+                  ),
                   empty: (list) => list.isEmpty,
+                  skeleton: const SkeletonList(
+                    itemCount: 3,
+                    dense: true,
+                    padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+                  ),
+                  emptyBuilder: (context) => Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: AppSpacing.sm,
+                    ),
+                    child: Text(
+                      'Sin tareas para este día.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
                   builder: (context, list) => Column(
                     children: list
                         .map(
@@ -352,36 +392,102 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
   );
   bool _allDay = false;
   bool _loading = false;
+  bool _deleting = false;
   String? _error;
   AgendaEvent? _existing;
-  bool _loaded = false;
+  bool _loadingExisting = false;
+  String? _loadError;
 
   @override
   void initState() {
     super.initState();
-    if (widget.eventId != null) _load();
+    if (widget.eventId != null) {
+      _loadingExisting = true;
+      _load();
+    }
   }
 
   Future<void> _load() async {
+    final retrying = _loadError != null;
+    if (retrying) {
+      setState(() {
+        _loadingExisting = true;
+        _loadError = null;
+      });
+    }
     try {
       final event = await ref
           .read(agendaRepositoryProvider)
           .getEvent(widget.eventId!);
       if (!mounted) return;
-      if (event != null) {
-        _existing = event;
-        _title.text = event.title;
-        _description.text = event.description;
-        _location.text = event.location ?? '';
-        _date = event.startsAt;
-        _start = TimeOfDay.fromDateTime(event.startsAt);
-        _end = TimeOfDay.fromDateTime(event.endsAt);
-        _allDay = event.allDay;
+      if (event == null) {
+        setState(() {
+          _loadingExisting = false;
+          _loadError = 'No encontramos ese evento o ya no tienes acceso a él.';
+        });
+        return;
       }
+      _existing = event;
+      _title.text = event.title;
+      _description.text = event.description;
+      _location.text = event.location ?? '';
+      _date = event.startsAt;
+      _start = TimeOfDay.fromDateTime(event.startsAt);
+      _end = TimeOfDay.fromDateTime(event.endsAt);
+      _allDay = event.allDay;
+      setState(() => _loadingExisting = false);
     } catch (e) {
-      if (mounted) setState(() => _error = 'No se pudo cargar el evento: $e');
+      if (!mounted) return;
+      setState(() {
+        _loadingExisting = false;
+        _loadError = errorMessageFor(e);
+      });
+    }
+  }
+
+  Future<void> _confirmDelete() async {
+    final existing = _existing;
+    if (existing == null || _deleting) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Eliminar evento'),
+        content: const Text(
+          '¿Eliminar este evento? Esta acción no se puede deshacer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Eliminar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _deleting = true;
+      _error = null;
+    });
+    try {
+      await ref.read(agendaActionsProvider.notifier).delete(existing.id);
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Evento eliminado.')),
+      );
+      context.pop();
+    } catch (e) {
+      final message = errorMessageFor(e);
+      if (mounted) setState(() => _error = message);
+      messenger.showSnackBar(
+        SnackBar(content: Text('No se pudo eliminar el evento: $message')),
+      );
     } finally {
-      if (mounted) setState(() => _loaded = true);
+      if (mounted) setState(() => _deleting = false);
     }
   }
 
@@ -439,7 +545,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
       }
       if (mounted) context.pop();
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = errorMessageFor(e));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -447,23 +553,52 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.eventId != null && !_loaded) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    final editing = widget.eventId != null;
+    final title = editing || _existing != null
+        ? 'Editar evento'
+        : 'Nuevo evento';
+    if (editing && _loadingExisting) {
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 620),
+                child: const SkeletonForm(fieldCount: 4),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    if (editing && _loadError != null) {
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 620),
+                child: LoadErrorView(message: _loadError!, onRetry: _load),
+              ),
+            ),
+          ),
+        ),
+      );
     }
     return Scaffold(
       appBar: AppBar(
-        title: Text(_existing == null ? 'Nuevo evento' : 'Editar evento'),
+        title: Text(title),
         actions: [
           if (_existing != null)
             IconButton(
+              key: const ValueKey('event-delete-button'),
               tooltip: 'Eliminar',
               icon: const Icon(Icons.delete_outline),
-              onPressed: () async {
-                await ref
-                    .read(agendaActionsProvider.notifier)
-                    .delete(_existing!.id);
-                if (context.mounted) context.pop();
-              },
+              onPressed: _deleting ? null : _confirmDelete,
             ),
         ],
       ),
@@ -547,7 +682,7 @@ class _EventFormScreenState extends ConsumerState<EventFormScreen> {
                     ],
                     const SizedBox(height: AppSpacing.xl),
                     FilledButton(
-                      onPressed: _loading ? null : _submit,
+                      onPressed: _loading || _deleting ? null : _submit,
                       child: _loading
                           ? const SizedBox(
                               width: 18,

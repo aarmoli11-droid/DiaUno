@@ -20,6 +20,23 @@ final subscriptionsProvider = FutureProvider<List<Subscription>>(
   (ref) => ref.watch(financeRepositoryProvider).listSubscriptions(),
 );
 
+/// Detalle de un movimiento existente a partir de la lista ya consultada.
+///
+/// Respeta la RLS de `transactions`: si el movimiento no es visible para la
+/// sesión actual, el proveedor devuelve `null`.
+final transactionDetailProvider = FutureProvider.family<Transaction?, String>((
+  ref,
+  id,
+) async {
+  final items = await ref.watch(
+    transactionsProvider((from: null, to: null)).future,
+  );
+  for (final item in items) {
+    if (item.id == id) return item;
+  }
+  return null;
+});
+
 final financeSummaryProvider =
     Provider.family<FinanceSummary, List<Transaction>>((ref, items) {
       return FinanceSummary.from(items);
@@ -46,6 +63,13 @@ class FinanceActions extends Notifier<bool> {
         .read(financeRepositoryProvider)
         .updateTransactionStatus(id, status);
     ref.invalidate(transactionsProvider);
+    ref.invalidate(transactionDetailProvider(id));
+  }
+
+  Future<void> updateTransaction(Transaction transaction) async {
+    await ref.read(financeRepositoryProvider).updateTransaction(transaction);
+    ref.invalidate(transactionsProvider);
+    ref.invalidate(transactionDetailProvider(transaction.id));
   }
 
   Future<void> deleteTransaction(String id) async {
@@ -60,12 +84,14 @@ class FinanceActions extends Notifier<bool> {
         .read(financeRepositoryProvider)
         .createSubscription(subscription);
     ref.invalidate(subscriptionsProvider);
+    ref.read(appDataRevisionProvider.notifier).bump();
     return created;
   }
 
   Future<void> updateSubscription(Subscription subscription) async {
     await ref.read(financeRepositoryProvider).updateSubscription(subscription);
     ref.invalidate(subscriptionsProvider);
+    ref.read(appDataRevisionProvider.notifier).bump();
   }
 
   Future<void> deleteSubscription(String id) async {
@@ -89,5 +115,10 @@ class FinanceActions extends Notifier<bool> {
           mode: mode,
           shares: shares,
         );
+    // La distribución es derivada: refresca los orígenes para que su
+    // contador/estado no quede obsoleto al volver.
+    ref.invalidate(subscriptionsProvider);
+    ref.invalidate(transactionsProvider);
+    ref.read(appDataRevisionProvider.notifier).bump();
   }
 }
