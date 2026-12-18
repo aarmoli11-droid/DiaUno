@@ -546,6 +546,10 @@ class _UtilityItem extends StatelessWidget {
 /// superficie del menú, sin sombra, sin animar tamaño ni posición y sin que el
 /// [InkWell] interno añada una segunda capa de color. El foco de teclado se
 /// comunica con el borde, no con otro relleno.
+///
+/// Todos los fondos son opacos: interpolar desde `Colors.transparent` (negro
+/// transparente) hasta el gris del hover hacía pasar la transición por un gris
+/// oscuro intermedio, como si apareciera una segunda capa antes de aclarar.
 class _NavSurface extends StatefulWidget {
   const _NavSurface({
     required this.surfaceKey,
@@ -584,16 +588,22 @@ class _NavSurfaceState extends State<_NavSurface> {
     final p = paletteFor(context);
     final selected = widget.selected;
     final hovered = _hovered && !selected;
+    // La selección se compone sobre la superficie para mantener el fondo
+    // opaco y que la transición solo interpole color, nunca opacidad.
+    final selectedBackground = Color.alphaBlend(
+      p.primary.withValues(alpha: 0.12),
+      p.surface,
+    );
     final background = selected
-        ? p.primary.withValues(alpha: 0.12)
+        ? selectedBackground
         : hovered
         ? p.surfaceMuted
-        : Colors.transparent;
+        : p.surface;
     final borderColor = selected
         ? (_focused ? p.primary : p.primary.withValues(alpha: 0.28))
         : _focused
         ? p.primary.withValues(alpha: 0.6)
-        : Colors.transparent;
+        : p.primary.withValues(alpha: 0);
     final radius = BorderRadius.circular(AppRadius.sm);
     return MouseRegion(
       cursor: SystemMouseCursors.click,

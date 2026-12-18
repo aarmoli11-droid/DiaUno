@@ -25,6 +25,8 @@ class FinanceScreen extends ConsumerStatefulWidget {
 
 class _FinanceScreenState extends ConsumerState<FinanceScreen> {
   FinancePeriod _period = FinancePeriod.month;
+  Date? _start;
+  Date? _end;
 
   @override
   Widget build(BuildContext context) {
@@ -34,7 +36,7 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
       transactionsProvider((from: null, to: null)),
     );
     final filtered = transactions.whenData(
-      (list) => filterTransactions(list, _period),
+      (list) => filterTransactions(list, _period, start: _start, end: _end),
     );
     // Durante la carga inicial o ante un error no se muestran ceros que
     // parezcan datos reales; el resumen sólo aparece con datos disponibles.
@@ -190,16 +192,40 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
     );
   }
 
-  void _selectPeriod(FinancePeriod period) {
+  Future<void> _selectPeriod(FinancePeriod period) async {
+    if (period == FinancePeriod.range) {
+      final range = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(2020),
+        lastDate: DateTime(2100),
+        initialDateRange: _start != null && _end != null
+            ? DateTimeRange(
+                start: _start!.toDateTime(),
+                end: _end!.toDateTime(),
+              )
+            : null,
+        helpText: 'Seleccionar rango de fechas',
+        saveText: 'Aplicar',
+        cancelText: 'Cancelar',
+      );
+      if (range == null || !mounted) return;
+      setState(() {
+        _start = Date.fromDateTime(range.start);
+        _end = Date.fromDateTime(range.end);
+        _period = FinancePeriod.range;
+      });
+      return;
+    }
     setState(() => _period = period);
   }
 }
 
-/// Selector de periodo con cuatro opciones de tamaño estable.
+/// Selector de periodo con las cuatro opciones del diseño anterior.
 ///
-/// Reserva el hueco del icono de comprobación en todas las opciones para que
-/// al activar una no cambien las dimensiones ni se desplacen las demás. En
-/// pantallas estrechas usa dos filas de dos opciones para evitar desbordes.
+/// Conserva la forma redondeada tipo píldora y la altura compacta de 40 px,
+/// pero reserva el hueco del check en todas las opciones para que al activar
+/// una no cambien las dimensiones ni se desplacen los textos. En pantallas
+/// estrechas usa dos filas de dos opciones para evitar desbordes.
 class _FinancePeriodSelector extends StatelessWidget {
   const _FinancePeriodSelector({
     required this.selected,
@@ -213,7 +239,7 @@ class _FinancePeriodSelector extends StatelessWidget {
     (FinancePeriod.day, 'Día'),
     (FinancePeriod.week, 'Semana'),
     (FinancePeriod.month, 'Mes'),
-    (FinancePeriod.year, 'Año'),
+    (FinancePeriod.range, 'Rango'),
   ];
 
   Widget _button(BuildContext context, int index) {
@@ -226,22 +252,38 @@ class _FinancePeriodSelector extends StatelessWidget {
     );
   }
 
-  Widget _row(BuildContext context, int start) => Row(
-    children: [
-      for (var i = start; i < start + 2; i++) ...[
-        if (i > start) const SizedBox(width: AppSpacing.sm),
-        Expanded(child: _button(context, i)),
-      ],
-    ],
-  );
+  Widget _row(BuildContext context, int start, {int count = 2}) {
+    final p = paletteFor(context);
+    final pill = BorderRadius.circular(AppRadius.pill);
+    return Container(
+      key: ValueKey('finance-period-row-$start'),
+      height: 40,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(color: p.surface, borderRadius: pill),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: pill,
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = start; i < start + count; i++) ...[
+            if (i > start)
+              VerticalDivider(width: 1, thickness: 1, color: p.border),
+            Expanded(child: _button(context, i)),
+          ],
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
+      key: const ValueKey('finance-period-selector'),
       builder: (context, constraints) {
         if (constraints.maxWidth < 480) {
           return Column(
-            key: const ValueKey('finance-period-selector'),
             children: [
               _row(context, 0),
               const SizedBox(height: AppSpacing.sm),
@@ -249,15 +291,7 @@ class _FinancePeriodSelector extends StatelessWidget {
             ],
           );
         }
-        return Row(
-          key: const ValueKey('finance-period-selector'),
-          children: [
-            for (var i = 0; i < _options.length; i++) ...[
-              if (i > 0) const SizedBox(width: AppSpacing.sm),
-              Expanded(child: _button(context, i)),
-            ],
-          ],
-        );
+        return _row(context, 0, count: _options.length);
       },
     );
   }
@@ -279,7 +313,7 @@ class _FinancePeriodButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = paletteFor(context);
-    final radius = BorderRadius.circular(AppRadius.sm);
+    final radius = BorderRadius.circular(AppRadius.pill);
     return Semantics(
       button: true,
       selected: selected,
@@ -287,14 +321,7 @@ class _FinancePeriodButton extends StatelessWidget {
         key: ValueKey('finance-period-${period.name}'),
         duration: const Duration(milliseconds: 140),
         curve: Curves.easeOut,
-        height: 44,
-        decoration: BoxDecoration(
-          color: selected ? p.primary.withValues(alpha: 0.12) : p.surface,
-          borderRadius: radius,
-          border: Border.all(
-            color: selected ? p.primary.withValues(alpha: 0.28) : p.border,
-          ),
-        ),
+        decoration: BoxDecoration(color: selected ? p.surfaceMuted : p.surface),
         child: Material(
           color: Colors.transparent,
           child: InkWell(
@@ -305,39 +332,41 @@ class _FinancePeriodButton extends StatelessWidget {
             splashColor: Colors.transparent,
             highlightColor: Colors.transparent,
             splashFactory: NoSplash.splashFactory,
-            child: Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    key: ValueKey('finance-period-check-slot-${period.name}'),
-                    width: 16,
-                    height: 16,
-                    child: selected
-                        ? Icon(
-                            Icons.check_rounded,
-                            key: ValueKey(
-                              'finance-period-check-${period.name}',
-                            ),
-                            size: 16,
-                            color: p.primary,
-                          )
-                        : null,
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        color: selected ? p.primary : p.textSecondary,
-                        fontWeight: FontWeight.w600,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Center(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      key: ValueKey('finance-period-check-slot-${period.name}'),
+                      width: 18,
+                      height: 18,
+                      child: selected
+                          ? Icon(
+                              Icons.check,
+                              key: ValueKey(
+                                'finance-period-check-${period.name}',
+                              ),
+                              size: 18,
+                              color: p.text,
+                            )
+                          : null,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(
+                          context,
+                        ).textTheme.labelLarge?.copyWith(color: p.text),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

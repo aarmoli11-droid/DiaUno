@@ -7,7 +7,7 @@ enum TransactionType { income, expense }
 
 enum PaymentStatus { pending, paid, overdue, cancelled }
 
-enum FinancePeriod { day, week, month, year, range }
+enum FinancePeriod { day, week, month, range }
 
 enum BillingCycle { weekly, monthly, quarterly, yearly }
 
@@ -345,7 +345,6 @@ List<Transaction> filterTransactions(
       Date(now.year, now.month, 1),
       Date(now.year, now.month, DateTime(now.year, now.month + 1, 0).day),
     ),
-    FinancePeriod.year => (Date(now.year, 1, 1), Date(now.year, 12, 31)),
     FinancePeriod.range => (start ?? now, end ?? now),
   };
   return items

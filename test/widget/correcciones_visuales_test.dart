@@ -151,34 +151,58 @@ void main() {
   });
 
   group('notificaciones', () {
-    testWidgets('muestra el estado no disponible en claro y oscuro', (
+    const titulo = 'Notificaciones en camino';
+    const mensaje =
+        'Estamos trabajando para que recibas avisos de tus proyectos, tareas '
+        'y pagos en un solo lugar. ¡Muy pronto estarán disponibles!';
+
+    testWidgets('muestra el estado informativo en claro y oscuro', (
       tester,
     ) async {
       for (final theme in [AppTheme.light(), AppTheme.dark()]) {
         await tester.pumpWidget(_notificationsApp(theme));
         await tester.pumpAndSettle();
-        expect(find.text('Notificaciones no disponibles'), findsOneWidget);
-        expect(
-          find.text('Esta función todavía no está disponible en DíaUno.'),
-          findsOneWidget,
-        );
-        expect(find.byIcon(Icons.notifications_off_outlined), findsOneWidget);
-        final titulo = tester
-            .widget<Text>(find.text('Notificaciones no disponibles'))
-            .style!
-            .color;
-        final descripcion = tester
-            .widget<Text>(
-              find.text('Esta función todavía no está disponible en DíaUno.'),
-            )
+        expect(find.text(titulo), findsOneWidget);
+        expect(find.text(mensaje), findsOneWidget);
+        expect(find.byIcon(Icons.notifications_none_rounded), findsOneWidget);
+        final tituloColor = tester.widget<Text>(find.text(titulo)).style!.color;
+        final descripcionColor = tester
+            .widget<Text>(find.text(mensaje))
             .style!
             .color;
         final p = theme.brightness == Brightness.dark
             ? AppColors.dark
             : AppColors.light;
-        expect(titulo, p.text);
-        expect(descripcion, p.textSecondary);
+        expect(tituloColor, p.text);
+        expect(descripcionColor, p.textSecondary);
         expect(find.text('Marcar todas'), findsNothing);
+      }
+    });
+
+    testWidgets('el mensaje se adapta sin desbordes de móvil a escritorio', (
+      tester,
+    ) async {
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.devicePixelRatio = 1;
+      });
+      for (final size in const [
+        Size(320, 568),
+        Size(390, 844),
+        Size(768, 1024),
+        Size(1200, 900),
+      ]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        await tester.pumpWidget(_notificationsApp(AppTheme.light()));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'ancho ${size.width}');
+        expect(find.text(titulo), findsOneWidget);
+        expect(find.text(mensaje), findsOneWidget);
+        final rect = tester.getRect(find.text(mensaje));
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(size.width));
+        expect(rect.bottom, lessThanOrEqualTo(size.height));
       }
     });
 
@@ -188,11 +212,12 @@ void main() {
       await tester.pumpWidget(_notificationsApp(AppTheme.dark()));
       await tester.pumpAndSettle();
       expect(
-        tester
-            .widget<Text>(find.text('Notificaciones no disponibles'))
-            .style!
-            .color,
+        tester.widget<Text>(find.text(titulo)).style!.color,
         AppColors.dark.text,
+      );
+      expect(
+        tester.widget<Text>(find.text(mensaje)).style!.color,
+        AppColors.dark.textSecondary,
       );
     });
 

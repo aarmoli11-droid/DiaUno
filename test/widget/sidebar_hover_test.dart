@@ -170,8 +170,19 @@ BoxDecoration _surfaceDecoration(WidgetTester tester, String key) {
   return widget.decoration! as BoxDecoration;
 }
 
+BoxDecoration _renderedDecoration(WidgetTester tester, String key) {
+  final surface = find.byKey(ValueKey(key));
+  final box = find.descendant(of: surface, matching: find.byType(DecoratedBox));
+  return tester.widget<DecoratedBox>(box.first).decoration as BoxDecoration;
+}
+
 Color _borderColor(BoxDecoration decoration) =>
     (decoration.border! as Border).top.color;
+
+Color _invisibleBorder(Palette p) => p.primary.withValues(alpha: 0);
+
+Color _selectedBackground(Palette p) =>
+    Color.alphaBlend(p.primary.withValues(alpha: 0.12), p.surface);
 
 List<BoxShadow> _shadows(BoxDecoration decoration) =>
     decoration.boxShadow ?? const <BoxShadow>[];
@@ -248,8 +259,8 @@ void main() {
       _expectSingleVisualLayer(tester, 'sidebar-item-projects');
 
       final idle = _surfaceDecoration(tester, 'sidebar-surface-projects');
-      expect(idle.color, Colors.transparent);
-      expect(_borderColor(idle), Colors.transparent);
+      expect(idle.color, p.surface);
+      expect(_borderColor(idle), _invisibleBorder(p));
       expect(_shadows(idle), isEmpty);
 
       final iconFinder = find.descendant(
@@ -273,7 +284,7 @@ void main() {
       expect(hovered.color, p.surfaceMuted);
       expect(hovered.color, isNot(p.background));
       expect(hovered.color, isNot(p.surface));
-      expect(_borderColor(hovered), Colors.transparent);
+      expect(_borderColor(hovered), _invisibleBorder(p));
       expect(_shadows(hovered), isEmpty);
       expect(tester.getRect(surfaceFinder), rectBefore);
       expect(tester.getSize(surfaceFinder), rectBefore.size);
@@ -283,9 +294,70 @@ void main() {
       await _moveMouse(tester, mouse, const Offset(1100, 600));
 
       final exited = _surfaceDecoration(tester, 'sidebar-surface-projects');
-      expect(exited.color, Colors.transparent);
-      expect(_borderColor(exited), Colors.transparent);
+      expect(exited.color, p.surface);
+      expect(_borderColor(exited), _invisibleBorder(p));
       expect(_shadows(exited), isEmpty);
+      expect(tester.getRect(surfaceFinder), rectBefore);
+    },
+  );
+
+  testWidgets(
+    'la transición del hover interpola solo color opaco sin saltos ni capas',
+    (tester) async {
+      await _pumpShell(tester, size: const Size(1280, 900));
+      final p = AppColors.light;
+      final surfaceFinder = find.byKey(
+        const ValueKey('sidebar-surface-projects'),
+      );
+      final itemFinder = find.byKey(const ValueKey('sidebar-item-projects'));
+      final rectBefore = tester.getRect(surfaceFinder);
+      final idleLum = p.surface.computeLuminance();
+      final hoverLum = p.surfaceMuted.computeLuminance();
+      final low = hoverLum < idleLum ? hoverLum : idleLum;
+      final high = hoverLum > idleLum ? hoverLum : idleLum;
+
+      final mouse = await _startMouse(tester);
+      await mouse.moveTo(tester.getCenter(itemFinder));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+
+      final entering = _renderedDecoration(tester, 'sidebar-surface-projects');
+      final enteringColor = entering.color!;
+      expect(enteringColor.a, 1.0);
+      expect(
+        enteringColor.computeLuminance(),
+        greaterThanOrEqualTo(low - 0.0001),
+      );
+      expect(
+        enteringColor.computeLuminance(),
+        lessThanOrEqualTo(high + 0.0001),
+      );
+      expect(enteringColor, isNot(p.surface));
+      expect(enteringColor, isNot(p.surfaceMuted));
+      expect(_shadows(entering), isEmpty);
+      expect(tester.getRect(surfaceFinder), rectBefore);
+
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        _renderedDecoration(tester, 'sidebar-surface-projects').color,
+        p.surfaceMuted,
+      );
+
+      await mouse.moveTo(const Offset(1100, 600));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+
+      final exiting = _renderedDecoration(tester, 'sidebar-surface-projects');
+      final exitingColor = exiting.color!;
+      expect(exitingColor.a, 1.0);
+      expect(
+        exitingColor.computeLuminance(),
+        greaterThanOrEqualTo(low - 0.0001),
+      );
+      expect(exitingColor.computeLuminance(), lessThanOrEqualTo(high + 0.0001));
+      expect(exitingColor, isNot(p.surface));
+      expect(exitingColor, isNot(p.surfaceMuted));
+      expect(_shadows(exiting), isEmpty);
       expect(tester.getRect(surfaceFinder), rectBefore);
     },
   );
@@ -305,7 +377,7 @@ void main() {
       _expectSingleVisualLayer(tester, 'sidebar-item-projects');
 
       final selected = _surfaceDecoration(tester, 'sidebar-surface-home');
-      expect(selected.color, p.primary.withValues(alpha: 0.12));
+      expect(selected.color, _selectedBackground(p));
       expect(_borderColor(selected), p.primary.withValues(alpha: 0.28));
       expect(_shadows(selected), isEmpty);
       final selectedRect = tester.getRect(homeSurface);
@@ -329,7 +401,7 @@ void main() {
         tester,
         'sidebar-surface-home',
       );
-      expect(selectedHovered.color, p.primary.withValues(alpha: 0.12));
+      expect(selectedHovered.color, _selectedBackground(p));
       expect(_borderColor(selectedHovered), p.primary.withValues(alpha: 0.28));
       expect(_shadows(selectedHovered), isEmpty);
       expect(tester.getRect(homeSurface), selectedRect);
@@ -345,7 +417,7 @@ void main() {
       await _moveMouse(tester, mouse, tester.getCenter(projectsItem));
       final hovered = _surfaceDecoration(tester, 'sidebar-surface-projects');
       expect(hovered.color, p.surfaceMuted);
-      expect(_borderColor(hovered), Colors.transparent);
+      expect(_borderColor(hovered), _invisibleBorder(p));
       expect(_shadows(hovered), isEmpty);
       expect(
         hovered.color,
@@ -362,11 +434,11 @@ void main() {
       await _moveMouse(tester, mouse, const Offset(1100, 600));
       expect(
         _surfaceDecoration(tester, 'sidebar-surface-projects').color,
-        Colors.transparent,
+        p.surface,
       );
       expect(
         _surfaceDecoration(tester, 'sidebar-surface-home').color,
-        p.primary.withValues(alpha: 0.12),
+        _selectedBackground(p),
       );
     },
   );
@@ -384,7 +456,7 @@ void main() {
     expect(p.surfaceMuted, isNot(p.background));
 
     final selected = _surfaceDecoration(tester, 'sidebar-surface-home');
-    expect(selected.color, p.primary.withValues(alpha: 0.12));
+    expect(selected.color, _selectedBackground(p));
     expect(_borderColor(selected), p.primary.withValues(alpha: 0.28));
     expect(_shadows(selected), isEmpty);
 
@@ -411,7 +483,7 @@ void main() {
     await _moveMouse(tester, mouse, tester.getCenter(timeItem));
     final hovered = _surfaceDecoration(tester, 'utility-surface-time');
     expect(hovered.color, p.surfaceMuted);
-    expect(_borderColor(hovered), Colors.transparent);
+    expect(_borderColor(hovered), _invisibleBorder(p));
     expect(_shadows(hovered), isEmpty);
     expect(
       tester.getRect(find.byKey(const ValueKey('utility-surface-time'))),
@@ -446,10 +518,7 @@ void main() {
       );
     }
     await _moveMouse(tester, mouse, const Offset(1100, 600));
-    expect(
-      _surfaceDecoration(tester, 'utility-surface-time').color,
-      Colors.transparent,
-    );
+    expect(_surfaceDecoration(tester, 'utility-surface-time').color, p.surface);
     expect(
       _surfaceDecoration(tester, 'utility-surface-time').color,
       isNot(p.surfaceMuted),
@@ -475,7 +544,7 @@ void main() {
       _expectSingleVisualLayer(tester, 'sidebar-item-projects');
 
       final focused = _surfaceDecoration(tester, 'sidebar-surface-projects');
-      expect(focused.color, Colors.transparent);
+      expect(focused.color, p.surface);
       expect(
         _borderColor(focused),
         p.primary.withValues(alpha: 0.6),
@@ -493,17 +562,17 @@ void main() {
         tester,
         'sidebar-surface-home',
       );
-      expect(selectedFocused.color, p.primary.withValues(alpha: 0.12));
+      expect(selectedFocused.color, _selectedBackground(p));
       expect(_borderColor(selectedFocused), p.primary);
       expect(_shadows(selectedFocused), isEmpty);
       expect(tester.getRect(homeSurface), homeRect);
       expect(
         _surfaceDecoration(tester, 'sidebar-surface-projects').color,
-        Colors.transparent,
+        p.surface,
       );
       expect(
         _borderColor(_surfaceDecoration(tester, 'sidebar-surface-projects')),
-        Colors.transparent,
+        _invisibleBorder(p),
       );
 
       // Tab avanza al siguiente elemento del menú y mueve el foco visible.
@@ -523,7 +592,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         _borderColor(_surfaceDecoration(tester, 'sidebar-surface-projects')),
-        Colors.transparent,
+        _invisibleBorder(p),
       );
       expect(
         _borderColor(_surfaceDecoration(tester, 'sidebar-surface-home')),
@@ -555,10 +624,7 @@ void main() {
       tester,
       'sidebar-surface-projects',
     );
-    expect(
-      projectsSelected.color,
-      AppColors.light.primary.withValues(alpha: 0.12),
-    );
+    expect(projectsSelected.color, _selectedBackground(AppColors.light));
     expect(
       _borderColor(projectsSelected),
       AppColors.light.primary.withValues(alpha: 0.28),
@@ -566,7 +632,7 @@ void main() {
     expect(_shadows(projectsSelected), isEmpty);
     expect(
       _surfaceDecoration(tester, 'sidebar-surface-home').color,
-      Colors.transparent,
+      AppColors.light.surface,
     );
 
     await tester.tap(find.byKey(const ValueKey('sidebar-item-home')));
@@ -575,7 +641,7 @@ void main() {
     expect(_semanticsSelected(tester, 'sidebar-item-home'), isTrue);
     expect(
       _surfaceDecoration(tester, 'sidebar-surface-home').color,
-      AppColors.light.primary.withValues(alpha: 0.12),
+      _selectedBackground(AppColors.light),
     );
     expect(tester.takeException(), isNull);
   });
@@ -631,21 +697,21 @@ void main() {
     final surfaceFinder = find.byKey(const ValueKey('sidebar-surface-time'));
     final idleRect = tester.getRect(surfaceFinder);
     final idle = _surfaceDecoration(tester, 'sidebar-surface-time');
-    expect(idle.color, Colors.transparent);
+    expect(idle.color, AppColors.light.surface);
     expect(_shadows(idle), isEmpty);
 
     final mouse = await _startMouse(tester);
     await _moveMouse(tester, mouse, tester.getCenter(timeItem));
     final hovered = _surfaceDecoration(tester, 'sidebar-surface-time');
     expect(hovered.color, AppColors.light.surfaceMuted);
-    expect(_borderColor(hovered), Colors.transparent);
+    expect(_borderColor(hovered), _invisibleBorder(AppColors.light));
     expect(_shadows(hovered), isEmpty);
     expect(tester.getRect(surfaceFinder), idleRect);
 
     await _moveMouse(tester, mouse, const Offset(4, 300));
     expect(
       _surfaceDecoration(tester, 'sidebar-surface-time').color,
-      Colors.transparent,
+      AppColors.light.surface,
     );
     expect(tester.takeException(), isNull);
 
