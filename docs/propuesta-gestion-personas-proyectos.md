@@ -1,28 +1,43 @@
 # DíaUno — Propuesta: gestión de personas y permisos por proyecto
 
-Fecha: 2026-12-18
+Fecha: 2026-12-19 (actualizada con las decisiones aprobadas de colaboración)
 Rama: `fix/preproduction-tools-and-auth`
-Estado: **Propuesta funcional y técnica, no implementada.** No crea migraciones, RPC, tablas, políticas ni pantallas. La pestaña «Personas» de `ProjectDetailScreen` permanece congelada con su estado informativo y sin consultar repositorios ni proveedores de miembros. Tampoco se definen precios, planes comerciales ni límites numéricos concretos.
+Estado: **Propuesta funcional y técnica actualizada, no implementada.** No crea migraciones, RPC, tablas, políticas ni pantallas. La pestaña «Personas» de `ProjectDetailScreen` permanece congelada con su estado informativo y sin consultar repositorios ni proveedores de miembros. Tampoco se definen precios, planes comerciales ni límites numéricos concretos.
+
+Referencias obligadas:
+
+- `docs/modelo-colaboracion-y-permisos.md`: referencia conjunta de autorización, independencia entre proyectos y suscripciones, matrices de roles, escenarios, auditoría de riesgos y plan de fases.
+- `docs/propuesta-suscripciones-compartidas.md`: propuesta del sistema independiente de suscripciones compartidas, repartos por periodo, pagos al proveedor y aportes.
+- `docs/propuesta-notificaciones-y-recordatorios.md`: referencia del sistema general de Notificaciones, recordatorios y preferencias personales.
+- `docs/preproduccion.md`: contexto documentado de preproducción (no verificado en esta tarea).
+
+Leyenda: **[Aprobado]**, **[Recomendación técnica]**, **[Pendiente]**, **[No implementado]**.
+
+Hechos verificados en código y migraciones locales. El estado de una base remota (preproducción o producción) no se comprobó y no se infiere de las migraciones locales.
 
 ---
 
 ## 1. Resumen ejecutivo
 
-DíaUno ya dispone de una base sólida de autorización por proyecto en PostgreSQL: tabla `public.project_members` con cuatro roles (`owner`, `admin`, `collaborator`, `viewer`), helpers `has_project_role`, `can_read_project` y `shares_project_with`, y políticas RLS por tabla. Sin embargo:
+DíaUno ya dispone de una base de autorización por proyecto en PostgreSQL: tabla `public.project_members` con cuatro roles (`owner`, `admin`, `collaborator`, `viewer`), helpers `has_project_role`, `can_read_project` y `shares_project_with`, y políticas RLS por tabla. Sin embargo:
 
 - No existe un modelo de **invitaciones** con ciclo de vida (pendiente, aceptada, vencida, revocada).
-- El cliente puede escribir directamente en `project_members` (`upsert` en `ProjectsRepository.addMember`), añadiendo a cualquier UUID de usuario sin consentimiento ni invitación.
+- El cliente puede escribir directamente en `project_members` (`upsert` en `ProjectsRepository.addMember`, además de `updateMemberRole` y `removeMember`), añadiendo a cualquier UUID de usuario sin consentimiento ni invitación.
 - No hay **planes ni límites** de aplicación en el esquema (el plan de Supabase es del proveedor de infraestructura, no un plan de DíaUno).
-- La pestaña «Personas» está temporalmente en modo informativo y no debe reactivarse hasta resolver estos puntos.
+- La pestaña «Personas» está temporalmente en modo informativo congelado y no debe reactivarse hasta resolver estos puntos.
+- La aprobación de esta actualización fija la **independencia** entre la membresía de un proyecto y la participación en una suscripción compartida: pertenecer a un proyecto no concede acceso a suscripciones, y la relación suscripción-proyecto solo distribuye y presenta costos.
 
 La propuesta define:
 
 1. Un flujo de **invitación con consentimiento** para cuentas existentes y nuevas, con estados `pending`, `accepted`, `expired` y `revoked`.
 2. Operaciones de servidor **atómicas** (RPC conceptuales) que sustituyen las escrituras directas del cliente.
-3. Una **matriz de permisos** explícita alineada con la RLS actual, con las brechas que deben cerrarse.
-4. Reglas de **eliminación** de invitaciones, membresías, cuentas y proyectos, protegiendo finanzas e historial.
-5. Un modelo de **planes y límites sin precios ni cifras inventadas**, con decisiones separadas entre lo respaldado por la arquitectura y lo pendiente de aprobación de producto.
-6. Las **pantallas necesarias** para operar todo lo anterior en móvil y escritorio, claro y oscuro.
+3. La **matriz funcional aprobada** de permisos por rol de proyecto, alineada con las brechas que deben cerrarse en RLS y UI.
+4. La **separación respecto al sistema de suscripciones compartidas**, que tiene matriz, roles, invitaciones y RLS propias (`docs/modelo-colaboracion-y-permisos.md` §1–§4).
+5. Reglas de **salida/eliminación** de invitaciones, membresías, cuentas y proyectos, protegiendo finanzas e historial sin borrados ni reasignaciones silenciosas.
+6. Un modelo de **planes y límites sin precios ni cifras inventadas**, ubicado en una fase posterior condicional y separado de lo ya aprobado.
+7. Las **pantallas necesarias** para operar todo lo anterior en móvil y escritorio, claro y oscuro, activables solo tras validar backend, RLS y pruebas.
+
+El plan integrador de diez fases más la fase posterior comercial está en `docs/modelo-colaboracion-y-permisos.md` §9; las fases aplicables a esta propuesta se resumen en §16.
 
 ---
 
@@ -41,8 +56,9 @@ La propuesta define:
 | `search_profiles(query)` | RPC `SECURITY DEFINER` que devuelve `id` y `display_name` de como máximo 20 perfiles que coincidan por nombre visible, excluyendo al propio usuario. No devuelve correo. |
 | `public.notifications` | Solo el usuario destinatario puede leer/actualizar/borrar; `INSERT` fue revocado al cliente (lo escriben funciones/triggers de servidor). |
 | `public.activity_log` | Escritura solo mediante triggers `SECURITY DEFINER`; lectura para miembros del proyecto. |
-| `public.subscriptions`, `transactions`, `cost_distributions` | Ver `docs/propuesta-suscripciones-compartidas.md`; el propietario del gasto es `owner_id` y los miembros del proyecto pueden leer los registros enlazados por `project_id`. |
-| Tablas de planes/invitaciones | **No existen.** No hay tablas de planes, suscripciones SaaS, límites, invitaciones ni tokens. |
+| `public.subscriptions`, `transactions`, `cost_distributions` | Ver `docs/propuesta-suscripciones-compartidas.md` y la auditoría conjunta en `docs/modelo-colaboracion-y-permisos.md` §8. Hoy el propietario del gasto es `owner_id` y la RLS permite a los miembros del proyecto leer suscripciones, movimientos y facturas enlazados por `project_id` (`can_read_project`), además de derivar lectura de `cost_distributions` desde la membresía del proyecto. **Esa lectura heredada contradice la regla aprobada de independencia** y deberá rediseñarse en la fase de permisos de suscripciones, sin que esta propuesta la denomine corregida. |
+| Tablas de planes/invitaciones/colaboración | **No existen** tablas de planes, suscripciones SaaS, límites ni invitaciones/tokens de proyecto. Tampoco existen `subscription_memberships`, `subscription_invitations`, `subscription_projects` ni entidades de periodos/aportes (ver `docs/modelo-colaboracion-y-permisos.md` §7). |
+| Correo y rutas de invitación | **No implementado.** No existe proveedor de correo en el repositorio (la única Edge Function es `storage-cleanup`); `app_router.dart` no tiene ruta `/invitations/:token` y `authGuardRedirect` pierde el destino original. La configuración local `supabase/config.toml` tiene `enable_confirmations = false` (hecho local; el estado remoto no se comprobó). |
 
 ### 2.2 RLS actual de miembros y proyectos
 
@@ -69,8 +85,12 @@ La propuesta define:
 2. Un admin/owner puede añadir por UUID a cualquier cuenta sin consentimiento; no existe flujo para cuentas nuevas.
 3. No se informa al invitado ni se puede revocar una invitación pendiente (porque no existe).
 4. No hay control de límites/planes por proyecto o cuenta.
-5. El borrado de una membresía no prevé dependencias financieras (gastos o distribuciones a nombre de la persona) ni la propiedad de proyectos.
-6. Las políticas de `project_members` permiten escritura directa desde PostgREST aunque la UI esté congelada.
+5. El borrado de una membresía no prevé dependencias financieras (gastos, suscripciones o distribuciones a nombre de la persona) ni la propiedad de proyectos.
+6. Las políticas de `project_members` permiten escritura directa desde PostgREST aunque la UI esté congelada; `authenticated` conserva `SELECT/INSERT/UPDATE/DELETE` en la tabla porque el endurecimiento de privilegios no revocó su DML.
+7. No existe invitación ni aceptación verificable: no hay `project_invitations`, RPC de aceptación, ruta profunda ni retorno tras autenticación.
+8. La UI de detalle muestra acciones de edición/nueva tarea sin condicionar por rol y el borrado comprueba solo `owner_id` en el cliente; ocultar o no ocultar botones no sustituye la autorización de servidor, que además está incompleta en la gestión de miembros.
+9. Aunque la matriz aprobada atribuye «Gestionar finanzas» del proyecto a Owner/Admin, la RLS financiera actual solo permite escribir al `owner_id` de cada suscripción/movimiento y al propietario del origen de los repartos. Cómo se ejerce esa capacidad sin invadir suscripciones ajenas queda pendiente de definición y diseño.
+10. La lectura actual de suscripciones/movimientos/facturas por membresía de proyecto no respeta la independencia aprobada y deberá sustituirse por autorización propia de suscripción más exposición acotada de la participación económica autorizada.
 
 ---
 
@@ -85,8 +105,11 @@ La propuesta define:
 | Invitación | Oferta de unirse a un proyecto con un rol, con estado, vencimiento y token de aceptación. No concede acceso hasta aceptarse. |
 | Invitante | `owner` o `admin` del proyecto que crea/revoca/reenvía la invitación. |
 | Invitado | Cuenta existente identificada por `user_id` o correo normalizado, o cuenta nueva que se registra mediante enlace. |
+| Participante de suscripción | Relación distinta de la membresía de proyecto (`subscription_memberships`), con rol propio (`owner`, `manager`, `participant`, `reader`). No se crea, modifica ni elimina desde el flujo de Personas del proyecto. |
 
 Regla base: **ser invitado no otorga acceso**. El acceso efectivo nace solo cuando la invitación pasa a `accepted` y se crea la membresía en la misma transacción.
+
+**[Aprobado]** Pertenecer a un proyecto y participar en una suscripción son relaciones independientes. Las invitaciones de ambos sistemas pueden compartir servicios técnicos de generación/hash de tokens, validación de identidad y entrega de enlaces, pero **no** comparten tablas de autorización ni mezclan roles de proyecto con roles de suscripción.
 
 ---
 
@@ -137,9 +160,29 @@ Notas sobre la matriz actual:
 - `time_entries` y finanzas tienen lectura por membresía del proyecto, pero escritura exclusiva de `owner_id` del registro. Esto implica que un admin del proyecto no puede corregir un gasto o tiempo creado por otra persona.
 - `task_comments` tiene política de borrado por autor, pero el privilegio `DELETE` fue revocado en el endurecimiento; hoy no se borran comentarios desde el cliente.
 
-### 4.2 Roles propuestos para la gestión de personas
+### 4.2 Matriz funcional aprobada de proyecto y responsabilidades de gestión
 
-Se conservan los cuatro roles existentes. Propuesta de responsabilidades de gestión:
+**[Aprobado]** Matriz funcional de proyecto (actualizada el 2026-12-19; ver `docs/modelo-colaboracion-y-permisos.md` §2.1):
+
+| Permiso | Owner | Admin | Collaborator | Viewer |
+| --- | --- | --- | --- | --- |
+| Ver proyecto | Sí | Sí | Sí | Sí |
+| Editar proyecto | Sí | Sí | No | No |
+| Gestionar miembros | Sí | Sí | No | No |
+| Crear y editar tareas | Sí | Sí | Sí | No |
+| Eliminar proyecto | Sí | No | No | No |
+| Transferir propiedad | Sí | No | No | No |
+| Gestionar finanzas | Sí | Sí | No | No |
+
+Reglas aprobadas:
+
+- Solo **Owner** y **Admin** pueden invitar personas al proyecto.
+- Las invitaciones requieren **aceptación explícita**.
+- La lectura de información financiera está sujeta a las políticas de privacidad y a la autorización de cada recurso/suscripción.
+- La autorización efectiva se aplica en el servidor; la UI no es un control de seguridad.
+- «Gestionar finanzas» del proyecto no concede acceso automático a suscripciones de otros propietarios ni a suscripciones vinculadas: los detalles de cómo se ejerce esa capacidad respetando la autorización independiente de cada suscripción quedan **[Pendientes]** (`docs/modelo-colaboracion-y-permisos.md` §10.3).
+
+Se conservan los cuatro roles existentes. Detalle operativo de la gestión de personas:
 
 | Capacidad de gestión | owner | admin | collaborator | viewer |
 | --- | --- | --- | --- | --- |
@@ -155,8 +198,22 @@ Reglas de seguridad que deben mantenerse (ya presentes en triggers/políticas):
 
 - Un admin nunca puede autopromocionarse ni promover a otro a `owner` por la vía normal de cambio de rol.
 - La fila del `owner` no puede modificarse ni borrarse por un admin.
-- La transferencia de propiedad es una operación aparte; al completarse, ambos miembros se actualizan atómicamente y el proyecto conserva un único owner.
+- La transferencia de propiedad es una operación aparte; al completarse, ambos miembros se actualizan atómicamente y el proyecto conserva un único owner. El rol resultante del owner anterior está **[Pendiente]** de aprobación: el trigger local actual `sync_project_owner_change()` lo pasa siempre a `collaborator`.
 - Un usuario siempre conserva al menos el acceso derivado de ser owner del proyecto (no se puede quedar sin membresía `owner`).
+- La UI de detalle actual muestra «Editar» y nueva tarea sin condicionar por rol, y el borrado comprueba solo `owner_id` en cliente; estas brechas no se corrigen por documentarlas.
+
+### 4.3 Independencia respecto a suscripciones compartidas
+
+**[Aprobado]** La matriz de proyecto no se hereda hacia suscripciones ni la matriz de suscripción concede permisos de proyecto. Los seis escenarios aprobados (`docs/modelo-colaboracion-y-permisos.md` §4) son:
+
+1. Miembro de proyecto sin participación en la suscripción vinculada: no accede a la suscripción.
+2. Participante de suscripción sin pertenencia al proyecto relacionado: accede según su rol de suscripción.
+3. Persona con ambas relaciones: conserva dos autorizaciones independientes.
+4. Suscripción relacionada con varios proyectos: el costo se distribuye entre ellos sin duplicar el importe original en totales consolidados.
+5. Salida del proyecto con participación vigente en la suscripción: no elimina ni altera la participación en la suscripción.
+6. Salida de la suscripción con membresía vigente en el proyecto: conserva la membresía del proyecto y pierde acceso a la suscripción según la fecha efectiva.
+
+La UI del proyecto solo puede mostrar la participación económica de un recurso compartido cuando la persona esté autorizada para ver ese dato; mostrarla no concede acceso a la suscripción completa ni a datos de otros participantes. El detalle y los pendientes de privacidad están en `docs/modelo-colaboracion-y-permisos.md` §3.3 y §6.
 
 ---
 
@@ -179,7 +236,7 @@ Reglas de seguridad que deben mantenerse (ya presentes en triggers/políticas):
 ### 5.2 Requisitos de cuenta y verificación
 
 - La aceptación de una invitación requiere sesión autenticada (`auth.uid()`).
-- Para invitaciones ligadas a correo, se requiere correo verificado en Auth (o verificación equivalente) antes de unir la cuenta; esto evita que alguien con acceso temporal a un correo no verificado consuma una invitación ajena. La configuración exacta de verificación de correo es una decisión de infraestructura ya existente en Supabase Auth; no se cambia en esta propuesta.
+- Para invitaciones ligadas a correo, se requiere correo verificado en Auth (o verificación equivalente) antes de unir la cuenta; esto evita que alguien con acceso temporal a un correo no verificado consuma una invitación ajena. La configuración exacta de verificación de correo es una decisión de infraestructura ya existente en Supabase Auth; no se cambia en esta propuesta. **Hecho local verificado:** `supabase/config.toml` tiene `enable_confirmations = false`; el estado remoto de Auth no se comprobó en esta tarea y deberá validarse por entorno antes de implementar. La ruta de invitación no existe hoy y `authGuardRedirect` pierde el destino original.
 - Un usuario autenticado no puede aceptar una invitación destinada a otra cuenta/correo.
 - El flujo de registro debe conservar la invitación de destino (deep link/query segura) sin exponer el token en logs ni en analítica.
 
@@ -189,6 +246,7 @@ Reglas de seguridad que deben mantenerse (ya presentes en triggers/políticas):
 - Al aceptar: notificación opcional al invitante.
 - `notifications` no permite `INSERT` al cliente; la inserción se hace desde la función de servidor en la misma transacción que corresponda.
 - La entrega por correo electrónico queda **pendiente**: el repositorio no contiene proveedor de email; no se asume ninguno.
+- El sistema general de Notificaciones (bandeja interna, push, preferencias personales, entregas y reintentos) se especifica en `docs/propuesta-notificaciones-y-recordatorios.md`. Las notificaciones de invitaciones son avisos emitidos por ese sistema general: no crean, aceptan ni revocan invitaciones y nunca incluyen token ni correo de terceros. Las preferencias personales de notificación no son roles ni permisos de este módulo. Estado local verificado: `notifications` existe y el cliente no puede insertar; el generador de avisos del sistema general aún no está implementado (ver `docs/propuesta-notificaciones-y-recordatorios.md` §5).
 
 ---
 
@@ -219,7 +277,8 @@ Restricciones propuestas:
 - `CHECK` de coherencia: `accepted` exige `accepted_at`; `revoked` exige `revoked_at`.
 - Índice único parcial para impedir más de una invitación `pending` activa por proyecto e invitado (por `invitee_user_id` o por correo normalizado).
 - Índice por `project_id, status` y por `token_hash` (único parcial cuando no es nulo).
-- No se añade `ON DELETE CASCADE` desde `auth.users` al invitante sin revisar retención: la trazabilidad puede conservarse con `ON DELETE SET NULL` o mantenerse; decisión pendiente (§9, §15).
+- `project_members` no debe ser escribible directamente por `authenticated`: en la Fase 1 se sustituyen las escrituras por RPC atómicas y se revoca `INSERT/UPDATE/DELETE` directo (ver `docs/modelo-colaboracion-y-permisos.md` §8–§9). Hoy `authenticated` conserva DML directo porque `20261129000000_authenticated_table_grants.sql` lo concedió y `20261130000000_least_privilege_hardening.sql` no lo revocó.
+- No se añade `ON DELETE CASCADE` desde `auth.users` al invitante sin revisar retención: la trazabilidad puede conservarse con `ON DELETE SET NULL` o mantenerse; decisión pendiente (§15). `invited_by` referencia `auth.users(id)` sin acción `ON DELETE`.
 
 ### 6.2 `project_members` (existente)
 
@@ -325,10 +384,11 @@ Al borrar la fila de `project_members`:
 - **Efecto inmediato en autorización**: la persona pierde acceso a los datos del proyecto en la siguiente consulta, porque RLS evalúa la membresía en base de datos. No depende de que el cliente cierre sesión ni de un token específico del proyecto.
 - **Invitaciones pendientes**: deben revocarse en la misma operación para que un enlace anterior no vuelva a incorporar a la persona retirada.
 - **Contenido y autoría**: tareas creadas/asignadas, ocurrencias completadas, comentarios, eventos propios, herramientas creadas, tiempo registrado y archivos pueden quedar referenciando a la persona (`created_by`, `assigned_to`, `completed_by`, `author_id`, `owner_id`, etc.). Propuesta: conservar el contenido y mostrar el nombre visible o «Miembro retirado» según lo que se apruebe; no borrar tareas/eventos/comentarios en cascada al retirar una membresía.
-- **Finanzas**:
-  - Suscripciones y movimientos con `owner_id = persona` y `project_id = proyecto` siguen siendo legibles por los miembros del proyecto (RLS de lectura por `can_read_project`) pero **solo la persona propietaria puede editarlos/borrarlos**. Esto deja registros huérfanos de gestión; antes de retirar se debe avisar y ofrecer transferir esos registros a otro miembro autorizado (operación explícita) o conservarlos solo lectura si producto lo acepta.
-  - `cost_distributions.user_id` apunta a la cuenta destinataria. Retirar la membresía del proyecto no borra esas filas (no están ligadas a `project_members`), pero el usuario retirado podría seguir apareciendo como destinatario de distribuciones de suscripciones/gastos de otros. Propuesta: bloquear la retirada si existen distribuciones activas que lo referencian o exigir una decisión explícita: reasignar la participación, convertirla a proyecto o eliminarla con confirmación.
-  - El borrado de un **proyecto** sí elimina en cascada distribuciones con `project_id` y, por trigger, suscripciones con ese `project_id`; ver riesgos en `docs/propuesta-suscripciones-compartidas.md` (§7.3, §12).
+- **Finanzas** (reglas actualizadas por la independencia aprobada entre proyectos y suscripciones):
+  - Suscripciones y movimientos con `owner_id = persona` y `project_id = proyecto` siguen siendo legibles por los miembros del proyecto solo en la medida en que se autorice la presentación de la participación económica; la autorización de la suscripción en sí es independiente. Mientras el modelo actual siga vigente, **solo la persona propietaria puede editarlos/borrarlos**, lo que deja registros huérfanos de gestión si se retira sin resolverlo. Antes de retirar se debe avisar y resolver la dependencia de forma explícita y auditada (por ejemplo, transferir esos registros a otro miembro autorizado o conservarlos con una política aprobada). Nunca se borran ni reasignan silenciosamente.
+  - `cost_distributions.user_id` apunta a la cuenta destinataria y tiene `ON DELETE CASCADE`; no depende de `project_members`. Retirar la membresía del proyecto no borra esas filas, pero el usuario retirado podría seguir apareciendo como destinatario de distribuciones de suscripciones/gastos. Propuesta: bloquear la retirada mientras existan dependencias activas o exigir una decisión explícita y auditada (reasignar la participación, convertirla a proyecto o ajustarla con confirmación), preservando historial y obligaciones pendientes; sin reasignación ni borrado silenciosos.
+  - El borrado de un **proyecto** ejecuta hoy `cleanup_project_before_delete()`, que elimina en cascada `cost_distributions` con `project_id` y suscripciones/movimientos con ese `project_id` **sin comprobar `owner_id` ni otros proyectos relacionados**; puede afectar datos de otros propietarios. Debe corregirse en la Fase 7 antes de habilitar borrado/gestión avanzada. Ver `docs/modelo-colaboracion-y-permisos.md` §8 (R7, R8) y `docs/propuesta-suscripciones-compartidas.md` §8.2 y §9.
+  - La salida de una suscripción (registrada aparte, en el sistema de suscripciones) no elimina la membresía del proyecto, y la salida del proyecto no elimina la participación en la suscripción.
 - **Tareas personales**: las tareas con `project_id IS NULL` y `assigned_to`/`created_by` de la persona no pertenecen al proyecto y no se tocan.
 - **Registros propios fuera del proyecto**: eventos personales, tiempo en otros proyectos o finanzas propias no se ven afectados.
 
@@ -353,7 +413,8 @@ Al borrar la fila de `project_members`:
 ### 9.5 Eliminar proyecto
 
 - Solo el owner; los triggers de limpieza actuales borran finanzas, eventos, facturas, notificaciones y miembros; las invitaciones nuevas deben eliminarse en cascada o archivarse según retención.
-- Antes de confirmar, la UI debe advertir de suscripciones compartidas, movimientos y consecuencias ya documentadas; no debe aprovecharse el borrado del proyecto para eliminar silenciosamente participaciones de otros.
+- **Riesgo verificado:** `cleanup_project_before_delete()` (en `supabase/migrations/20261123000100_delete_cleanup.sql`) borra `subscriptions` y `transactions` con `project_id = old.id` sin comprobar `owner_id` ni si la suscripción está relacionada con otros proyectos; además `cost_distributions.project_id` tiene `ON DELETE CASCADE`. Borrar un proyecto podría eliminar suscripciones, movimientos o participaciones de otros propietarios/proyectos. Debe corregirse en la Fase 7: resolver vínculos y dependencias antes de borrar, limitar la limpieza a filas propias y auditar; no usar el borrado del proyecto para eliminar silenciosamente participaciones de otros.
+- Antes de confirmar, la UI debe advertir de suscripciones compartidas relacionadas, movimientos y consecuencias; las relaciones suscripción-proyecto son de distribución/presentación y no deben tratarse como permisos.
 
 ---
 
@@ -368,11 +429,11 @@ Al borrar la fila de `project_members`:
 
 ### 10.2 Cambios propuestos
 
-1. **Sacar las escrituras de `project_members` del cliente**:
-   - Revocar `INSERT/UPDATE/DELETE` directos de `authenticated` sobre `project_members` cuando existan las RPC de invitación/gestión.
+1. **Sacar las escrituras de `project_members` del cliente (Fase 1)**:
+   - Revocar `INSERT/UPDATE/DELETE` directos de `authenticated` sobre `project_members` cuando existan las RPC de invitación/gestión. Hoy `authenticated` conserva DML directo.
    - Mantener `SELECT` con la política actual.
    - Dejar las políticas RLS de escritura como defensa en profundidad o retirarlas; las RPC `SECURITY DEFINER` validan rol y reglas de negocio y ejecutan la escritura.
-   - Eliminar del cliente `ProjectsRepository.addMember`/`updateMemberRole`/`removeMember` como llamadas directas y sustituirlas por las operaciones aprobadas cuando se implemente la UI.
+   - Eliminar del cliente `ProjectsRepository.addMember`/`updateMemberRole`/`removeMember` como llamadas directas y sustituirlas por las operaciones aprobadas cuando se implemente la UI. No confundir estas RPC con las de `subscription_memberships`, que son tablas, roles y flujos separados.
 
 2. **`project_invitations` sin acceso directo amplio**:
    - Sin `SELECT` directo para `authenticated` sobre el token/hash/correo; los listados se sirven por RPC/vista que devuelve solo columnas seguras (nombre visible, rol, estado, fechas).
@@ -412,7 +473,9 @@ Al borrar la fila de `project_members`:
 - Retiro de miembro: pierde acceso a proyectos, tareas, finanzas y tiempo del proyecto en la siguiente consulta.
 - Aceptación concurrente y cambio de rol concurrente: sin duplicados ni escaladas.
 - Aislamiento entre dos proyectos y dos usuarios; `search_profiles` no filtra correos; `profiles` no permite `SELECT email`.
-- Transferencia de propiedad: nuevo owner con privilegios, anterior sin privilegios de owner, una sola fila `owner`.
+- **Independencia proyecto-suscripción:** un miembro del proyecto sin membresía de suscripción no puede leer la suscripción completa ni sus movimientos/facturas; un participante de suscripción sin membresía del proyecto accede a la suscripción según su rol pero no al proyecto; la salida de uno no altera la membresía del otro.
+- Transferencia de propiedad: nuevo owner con privilegios, anterior sin privilegios de owner, una sola fila `owner` y rol anterior según la decisión que se apruebe.
+- Borrado/retirada con dependencias: un proyecto con suscripciones relacionadas de otros propietarios no las elimina ni deja sin gestión; una persona con obligaciones pendientes conserva historial y saldos gestionables por el owner.
 
 ---
 
@@ -424,7 +487,7 @@ Al borrar la fila de `project_members`:
 - **Abuso**: limitar tasa de creación/reenvío por proyecto y por cuenta (valores a definir), máximo de invitaciones pendientes, bloqueo de invitaciones masivas; límites aplicados en servidor.
 - **Escalada de privilegios**: guardrails de owner/admin existentes y nuevos; transferencia explícita; nadie puede autoasignarse un rol superior; las RPC nunca aceptan `actor_id` del cliente (usan `auth.uid()`).
 - **Invitado sin consentimiento**: no se crea membresía ni se comparten datos del proyecto antes de `accepted`; el enlace muestra solo información mínima del proyecto y del invitante (nombre visible) antes de aceptar.
-- **Datos financieros**: ver §13 y el documento de suscripciones compartidas.
+- **Datos financieros**: ver §14 y `docs/modelo-colaboracion-y-permisos.md` §5–§6.
 
 ---
 
@@ -434,6 +497,7 @@ Al borrar la fila de `project_members`:
 
 - En el repositorio **no existe** ninguna tabla, columna ni provider de planes comerciales de DíaUno. El plan gratuito de Supabase es del proveedor de infraestructura y no modela límites de producto.
 - Por tanto, cualquier plan/límite que se describa es propuesta arquitectónica sin valores numéricos ni precios.
+- **[Aprobado]** Planes, precios, límites y facturación quedan en una fase posterior condicional (Fase 11 del plan integrador); no bloquean ni forman parte de las fases 1–10.
 
 ### 12.2 Qué es arquitectura y qué no
 
@@ -500,6 +564,7 @@ Solo como catálogo de claves futuras, sin comprometer valores:
 
 - La campana/notificaciones puede mostrar «Te invitaron a <proyecto>» con enlace a la pantalla de aceptación (sin exponer el token en el texto de la notificación; se obtiene al abrir la invitación autenticada).
 - Si se conserva un listado de invitaciones recibidas, mostrar estado y proyecto con datos mínimos.
+- La entrega de estos avisos (bandeja interna, push, preferencias y reintentos) corresponde al sistema general descrito en `docs/propuesta-notificaciones-y-recordatorios.md`; las preferencias personales de notificación no alteran roles ni autorización.
 
 ### 13.5 Transferencia de propiedad y retirada
 
@@ -513,68 +578,111 @@ Estas pantallas no se crean ahora. La pestaña «Personas» permanece con `_Memb
 
 ---
 
-## 14. Riesgos financieros y relación con Finanzas
+## 14. Auditoría de riesgos aplicable a personas y proyectos
 
-Los riesgos financieros del modelo actual se detallan en `docs/propuesta-suscripciones-compartidas.md` (§12). Resumen aplicable a personas/permisos:
+Hechos verificados en el repositorio local; **ningún riesgo está corregido por esta actualización documental**. El consolidado completo con IDs R1–R14 está en `docs/modelo-colaboracion-y-permisos.md` §8 y los riesgos financieros específicos en `docs/propuesta-suscripciones-compartidas.md` §9.
 
-1. **`saveDistribution` con `DELETE` + `INSERT` no atómico**: cualquier gestión de personas que muestre o modifique participaciones debe pasar por operaciones atómicas; no exponer escrituras directas de `cost_distributions` desde la UI de Personas sin resolverlo.
-2. **`_removeReceipts` antes del borrado en base de datos**: retirar personas/miembros o cuentas no debe borrar comprobantes desde el cliente antes de la transacción; usar la cola `storage_cleanup_jobs`/worker existente.
-3. **Resumen USD con monedas mixtas**: las finanzas compartidas deben agrupar por moneda; la gestión de personas no cambia la moneda de los registros existentes.
-4. **Participaciones y propiedad al retirar miembros**: `cost_distributions.user_id` y `owner_id` de finanzas no dependen de `project_members`; la retirada debe revisar estas dependencias para no dejar gastos ineditables o participaciones de una persona sin acceso.
-5. **Borrado de proyecto**: `cleanup_project_before_delete()` puede borrar suscripciones de otros propietarios enlazadas por `project_id`; debe acotarse antes de habilitar gestión avanzada de participantes.
+| ID | Hallazgo verificado | Impacto | Mitigación recomendada | Fase |
+| --- | --- | --- | --- | --- |
+| R1 | `authenticated` conserva `SELECT/INSERT/UPDATE/DELETE` en `project_members`; RLS permite al owner insertar rol `owner` y al admin gestionar filas distintas de la del owner; `ProjectsRepository.addMember` hace `upsert` directo. | Alto: alta de miembros sin consentimiento o escalada desde PostgREST aunque la UI esté congelada. | RPC atómicas de gestión/invitación; revocar DML directo al estar listas; conservar `SELECT` acotado; pruebas RLS por rol. | 1, 2 |
+| R2 | No existen `project_invitations`, RPC de aceptación, ruta `/invitations/:token` ni retorno tras login; `authGuardRedirect` pierde el destino original; `config.toml` local tiene `enable_confirmations=false` (remoto no comprobado). | Alto: sin consentimiento verificable ni enlaces utilizables; riesgo de perder invitación o exponer token. | Modelar invitaciones con token hash, un solo uso y vencimiento; RPC de aceptar con bloqueo; ruta segura con retorno permitido; validar verificación de correo por entorno. | 2, 8, 9 |
+| R4 | La RLS local permite a cualquier miembro del proyecto leer `subscriptions`, `transactions` e `invoices` enlazados por `project_id` y derivar lectura de `cost_distributions` desde la membresía del proyecto; `subscriptions.project_id` solo admite un proyecto. | Alto: contradice la independencia aprobada y no modela varios proyectos relacionados. | Autorización de suscripción por `subscription_memberships`; relación 0..N sin permisos; exponer al proyecto solo participación económica autorizada mediante vista/RPC acotada. | 3, 5, 7 |
+| R5 | `profiles` mantiene grants columnales sin `email` y `search_profiles` solo devuelve `id`/`display_name` (límite 20); no existe proveedor de correo ni flujo de resolución de invitados; la verificación de correo local está desactivada. | Medio/alto: enumeración de cuentas, invitaciones a correos no verificados o flujo de correo inexistente. | Resolución de correos en servidor, mensajes genéricos, no exponer correos de terceros, verificación según entorno y proveedor de correo solo cuando se apruebe (o enlace manual). | 2, 4, 8 |
+| R6 | La transferencia de propiedad de proyecto depende de triggers (`guard_project_owner_change`, `sync_project_owner_change`), pero el owner anterior pasa siempre a `collaborator` y no hay RPC dedicada de transferencia. | Medio: rol del anterior owner fijado sin aprobación; transferencia sin operación atómica ni auditoría completa. | RPC atómica de transferencia con bloqueo, owner único, rol resultante aprobado y auditoría; igual criterio para suscripciones. | 7 |
+| R7 | `cost_distributions.user_id` y los `owner_id` financieros no dependen de `project_members`; cascadas de `cost_distributions`/`subscriptions`/`transactions` pueden borrar o dejar inmutables registros al retirar una persona o cuenta. | Alto: pérdida de historial, participaciones huérfanas o saldos pendientes sin gestor. | Salida con fecha efectiva, revocación de acceso futuro, conservación de historial/obligaciones/pagos, gestión de saldos por owner; sin borrado ni reasignación silenciosa. | 5, 6, 7 |
+| R8 | `cleanup_project_before_delete()` borra suscripciones, movimientos y distribuciones con `project_id = old.id` sin comprobar `owner_id` ni otros proyectos relacionados. | Alto: borrar un proyecto puede eliminar finanzas de otros propietarios o proyectos. | Rediseñar el borrado: resolver vínculos/dependencias, bloquear o exigir decisión explícita, limitar limpieza a filas propias y auditar. | 7 |
+| R9 | `cost_distributions` acepta `INSERT/DELETE` directos; `saveDistribution` hace `DELETE` + `INSERT` en llamadas separadas, sin atomicidad, y no hay unicidad por destinatario ni versión por periodo. | Alto: repartos parciales o duplicados y pérdida del reparto anterior; impacto directo en la presentación de costos del proyecto. | RPC atómica con bloqueo; versiones por periodo; constraints únicas; revocar DML directo cuando existan RPC; pruebas de fallo y concurrencia. | 5 |
+| R10 | `deleteSubscription`/`deleteTransaction` llaman a `_removeReceipts` (borrado en Storage desde cliente) antes del `DELETE` de base de datos, pese a existir `storage_cleanup_jobs` y el worker `storage-cleanup`. | Alto: pérdida de comprobantes si falla el borrado en base de datos; estados parciales sin rollback. | No borrar objetos desde el cliente; borrar/encolar en la misma transacción y dejar la limpieza física al worker con reintentos e idempotencia. | 5, 6, 7 |
+| R11 | El resumen financiero suma importes sin agrupar por moneda y la UI los etiqueta como USD. | Medio: totales engañosos con monedas mixtas (CRC/USD). | Agrupar por moneda y conservar la moneda original; no convertir sin política aprobada. | 5 |
+| R12 | La pestaña «Personas» está congelada y las pruebas exigen que no consulte `projectMembersProvider`; la UI de detalle no condiciona acciones por rol y el borrado solo comprueba `owner_id` en cliente. | Medio: activar UI antes del backend daría falsa seguridad; cambiar la prueba sin aprobación rompe el contrato actual. | Mantener el congelamiento; validar fases 1–8 antes de la 9; actualizar pruebas deliberadamente; gating por rol y estados de error/permiso. | 9, 10 |
+| R13 | No hay proveedor de correo en el repositorio (única Edge Function: `storage-cleanup`) ni tabla de planes/límites. | Medio: invitaciones por correo no completables hoy; tentación de inventar precios/límites. | Permitir enlace manual si se aprueba y no prometer envío automático; planes/precios/límites solo en Fase 11 con aprobación expresa. | 8, 11 |
 
-Operaciones atómicas propuestas (sin implementar): `replace_subscription_distribution`, `update_subscription_amount`, `delete_subscription_atomic` y eliminación segura de comprobantes vía cola; junto a las RPC de personas de §8.
+Operaciones atómicas propuestas específicas (sin implementar): `create_project_invitation`, `resend_project_invitation`, `revoke_project_invitation`, `accept_project_invitation`, `change_project_member_role`, `remove_project_member`, `transfer_project_ownership` y `leave_project` (opcional), junto a las RPC financieras de `docs/propuesta-suscripciones-compartidas.md` §6.1.
 
 ---
 
-## 15. Decisiones respaldadas por la arquitectura vs pendientes de aprobación
+## 15. Decisiones aprobadas, recomendaciones técnicas y pendientes
 
-### Respaldadas por la arquitectura y el estado actual del código
+### 15.1 Decisiones aprobadas por producto (2026-12-19)
 
-- Mantener los cuatro roles `owner`, `admin`, `collaborator`, `viewer` y los helpers/triggers de propiedad existentes.
-- Las invitaciones requieren consentimiento: no crear membresía hasta `accepted`, con estados `pending`, `accepted`, `expired` y `revoked`.
-- Sustituir las escrituras directas de `project_members` (`addMember`/`upsert`) por RPC `SECURITY DEFINER` transaccionales con validación de `auth.uid()`, rol, límites y auditoría.
-- Los tokens de invitación se almacenan como hash y nunca se exponen en listados/notificaciones/logs.
-- No usar columnas de correo de `profiles` para terceros; mantener grants columnales y resolución de cuentas en servidor.
+- **Independencia:** la membresía de proyecto y la participación en una suscripción son relaciones distintas; la relación suscripción-proyecto solo distribuye/presenta costos y no hereda permisos en ningún sentido.
+- **Matriz funcional de proyecto:** ver proyecto (todos los roles); editar proyecto y gestionar miembros (Owner/Admin); crear y editar tareas (Owner/Admin/Collaborator); eliminar proyecto y transferir propiedad (Owner); gestionar finanzas (Owner/Admin); lectura financiera sujeta a privacidad y autorización de cada recurso.
+- **Invitaciones de proyecto:** solo Owner/Admin invitan; aceptación explícita; controles en servidor.
+- **Suscripciones compartidas:** sistema independiente con roles Owner/Manager/Participant/Reader y su propia matriz (`docs/modelo-colaboracion-y-permisos.md` §3); solo Owner/Manager invitan; aceptación explícita; permitir suscripciones personales/compartidas sin proyecto. Privacidad/visibilidad de datos de otros participantes queda pendiente.
+- **Historial financiero:** separación entre pago al proveedor y aportes de participantes; versiones históricas por periodo con fecha efectiva y cambios solo a periodos futuros; conservación de pagos/obligaciones históricas; no mezclar CRC y USD; salida con fecha, revocación futura, conservación de historial/obligaciones/pagos, autorizador registrado y saldos gestionados por owner, sin borrado ni reasignación silenciosa.
+- **Escenarios 1–6** de independencia y visualización de la parte económica del proyecto solo con autorización, sin conceder acceso a la suscripción completa.
+- **Planes, precios, límites y facturación:** fase posterior condicional; nada de cifras ni nombres comerciales aquí.
+- **Interfaz:** la pestaña «Personas» sigue congelada y solo se activa tras validar backend, RLS y pruebas.
+
+### 15.2 Recomendaciones técnicas (no aprobadas como producto ni implementadas)
+
+- Mantener los cuatro roles `owner`, `admin`, `collaborator`, `viewer` y los helpers/triggers de propiedad existentes; las invitaciones requieren consentimiento y estados `pending`, `accepted`, `expired` y `revoked`.
+- Sustituir las escrituras directas de `project_members` (`addMember`/`upsert`) por RPC `SECURITY DEFINER` transaccionales con validación de `auth.uid()`, rol, límites y auditoría; revocar `INSERT/UPDATE/DELETE` directo de `authenticated` cuando estén listas.
+- Los tokens de invitación se almacenan como hash, son de un solo uso y nunca se exponen en listados/notificaciones/logs.
+- No usar columnas de correo de `profiles` para terceros; mantener grants columnales y resolución de cuentas en servidor; mensajes genéricos contra enumeración.
 - La revocación de invitación/membresía es efectiva de inmediato en base de datos; el cliente invalida providers y no confía en caché.
-- Los límites se aplican en servidor, bajo transacción, y un downgrade no borra datos.
-- Retirar a una persona no debe eliminar en cascada contenido ni registros financieros sin revisión explícita; la propiedad del proyecto se transfiere con flujo dedicado.
-- No borrar `auth.users` directamente desde el cliente ni con `ON DELETE CASCADE` indiscriminado.
-- La gestión de personas no se reactiva en la UI hasta que existan backend, RLS y pruebas aprobadas.
+- Retirar a una persona no elimina en cascada contenido ni registros financieros; no se borra `auth.users` directamente desde el cliente; la propiedad se transfiere con flujo dedicado.
+- Las invitaciones de proyecto y suscripción pueden compartir servicios técnicos de token/identidad/enlaces, pero no tablas de autorización ni roles.
+- No activar la UI de Personas hasta que backend, RLS y pruebas estén completos y validados; pruebas actuales que fijan el congelamiento se actualizan solo de forma deliberada.
 
-### Pendientes de aprobación de producto/negocio/seguridad
+### 15.3 Pendientes de aprobación de producto/negocio/seguridad
 
-- Si las invitaciones se hacen por correo, por enlace, por búsqueda de nombre o combinación; y cómo se equilibra privacidad vs enumeración de cuentas.
+- Si las invitaciones se hacen por correo, por enlace, por búsqueda de nombre visible o combinación; cómo se equilibra privacidad frente a enumeración de cuentas.
 - Duración de la invitación, número de reenvíos permitidos, límites de tasa y si el enlace es de un solo uso por defecto.
-- Existencia del estado adicional «rechazada» y qué ocurre si el invitado ignora la invitación.
-- Comportamiento al invitar a alguien que ya es miembro o cuando el invitante pierde su rol.
-- Si cualquier miembro puede ver todas las invitaciones o solo owner/admin; retención/visibilidad del historial de revocadas/vencidas.
-- Qué ocurre al retirar a un miembro con gastos, suscripciones o participaciones financieras: transferir, conservar solo lectura, reasignar o bloquear.
-- Si se permite «abandonar proyecto» y cómo se audita.
-- Planes, nombres, precios, monedas, límites numéricos, pruebas, gracia, prorrateo y pasarela de pago: **nada de esto se define aquí**.
-- Ámbito del plan (cuenta vs workspace/organización) y necesidad futura de una tabla de organizaciones/workspaces.
-- Proveedor de envío de correo e integración de plantillas (ausente en el repositorio).
-- Retención de datos de personas retiradas/cuentas eliminadas y política de anonimización vs borrado.
-- Método de borrado de cuenta en Auth (Edge Function/service_role) y tratamiento de registros financieros históricos.
+- Existencia del estado adicional «rechazada» y qué ocurre si el invitado ignora o deja vencer la invitación; invitación a quien ya es miembro; historial visible de revocadas/vencidas.
+- Rol resultante del owner anterior tras transferir un proyecto (hoy el trigger local lo pasa siempre a `collaborator`).
+- Qué ocurre al retirar a un miembro con gastos, suscripciones o participaciones financieras: transferir, conservar solo lectura, bloquear o resolver de forma explícita; si se permite «abandonar proyecto» y cómo se audita.
+- Alcance exacto de «Gestionar finanzas» del proyecto frente a la autorización independiente de cada suscripción y la privacidad de datos de otros participantes.
+- Privacidad/visibilidad de aportes y datos de participantes de suscripciones, y si un `Reader` puede tener obligaciones asignadas (ver `docs/modelo-colaboracion-y-permisos.md` §10.3).
+- Proveedor de envío de correo e integración de plantillas (ausente en el repositorio); verificación de correo exigida por entorno (`enable_confirmations` local está en `false`; remoto no comprobado).
+- Retención de datos de personas retiradas/cuentas eliminadas, política de anonimización vs borrado y tratamiento de registros financieros históricos; método de borrado de cuenta en Auth (Edge Function/service_role).
+- Planes, nombres, precios, monedas, límites numéricos, pruebas, gracia, prorrateo y pasarela de pago: **nada de esto se define aquí**; ámbito del plan (cuenta vs futuro workspace/organización).
 
 ---
 
-## 16. Criterios de aceptación futuros (no ejecutados en esta rama)
+## 16. Fases aplicables del plan integrador
+
+El plan completo de 10 fases más la fase comercial posterior está en `docs/modelo-colaboracion-y-permisos.md` §9. Esta propuesta se implementa principalmente en:
+
+| Fase integradora | Alcance en personas y proyectos |
+| --- | --- |
+| 1 | Seguridad de membresías de proyecto: RPC atómicas y revocación de DML directo de `project_members`. |
+| 2 | `project_invitations` y RPC de invitar, reenviar, revocar, previsualizar y aceptar con consentimiento. |
+| 3 | Modelo independiente de permisos de suscripciones y eliminación de la lectura heredada desde el proyecto (dependencia de independencia). |
+| 4 | Invitaciones/aceptación de participantes de suscripción, reutilizando servicios técnicos comunes sin compartir autorización. |
+| 6 | Salida segura de miembros y participantes con dependencias, fechas efectivas y conservación de historial. |
+| 7 | Transferencia de propiedad de proyecto/suscripción y corrección de `cleanup_project_before_delete()` y cascadas. |
+| 8 | Auth, enlaces profundos y notificaciones: retorno a la invitación tras login/registro y verificación por entorno. |
+| 9 | Interfaz de Personas e invitaciones (solo tras validar backend/RLS/pruebas; descongela `_MembersTab` y actualiza pruebas de forma deliberada). |
+| 10 | Pruebas completas de seguridad, independencia, integridad financiera y UX. |
+| 5 | Distribuciones por periodo y aportes: dependencia para la presentación autorizada de costos en el proyecto. |
+| 11 (posterior) | Planes, precios, límites y facturación solo con aprobación expresa. |
+
+La numeración de fases puede ajustarse si la técnica lo justifica, pero la UI no se activa antes de que su backend esté validado.
+
+---
+
+## 17. Criterios de aceptación futuros (no ejecutados en esta rama)
 
 1. Existe una tabla/mecanismo de invitaciones con estados y transiciones probadas; no se puede aceptar una invitación vencida/revocada/de otro destinatario.
-2. `project_members` deja de aceptar altas directas sin invitación aceptada; RLS/RPC cubren owner, admin, collaborator, viewer y ajeno.
+2. `project_members` deja de aceptar altas directas sin invitación aceptada; DML directo revocado y RLS/RPC cubren owner, admin, collaborator, viewer y ajeno.
 3. Invitar a alguien no concede acceso hasta la aceptación; la aceptación crea membresía y marca `accepted` en una sola transacción y es segura ante concurrencia.
 4. Revocar invitación o retirar miembro surte efecto en la siguiente consulta; la UI refresca providers y maneja errores de permiso.
-5. La retirada de un miembro con dependencias financieras muestra advertencia y no elimina datos en silencio; no quedan suscripciones/movimientos ineditables sin decisión.
-6. Los límites de plan (si se aprueban) se aplican en servidor con errores tipados y sin borrar datos al cambiar de plan; no se incluyen precios en código sin aprobación.
-7. Pantallas de Personas, invitación, aceptación, transferencia y retirada funcionan en móvil/escritorio, claro/oscuro y teclado, con pruebas de widgets y RLS.
-8. La pestaña «Personas» solo se descongela cuando todo lo anterior esté aprobado e implementado; mientras tanto sigue el estado informativo actual.
-9. Se mantienen documentados y cubiertos los riesgos financieros de `saveDistribution`, `_removeReceipts` y resumen multimoneda.
+5. La independencia se cumple en servidor y pruebas: la membresía de proyecto no concede acceso a suscripciones; la salida de proyecto no elimina participación en suscripción ni viceversa.
+6. La retirada de un miembro con dependencias financieras muestra advertencia y no elimina ni reasigna en silencio; no quedan suscripciones/movimientos ineditables sin decisión.
+7. La transferencia de propiedad deja un único owner con actualización atómica de roles y auditoría; el borrado de proyecto no elimina finanzas de otros propietarios.
+8. Los límites de plan (solo si se aprueban en la fase posterior) se aplican en servidor con errores tipados y sin borrar datos al cambiar de plan; no se incluyen precios en código sin aprobación.
+9. Pantallas de Personas, invitación, aceptación, transferencia y retirada funcionan en móvil/escritorio, claro/oscuro y teclado, con pruebas de widgets y RLS.
+10. La pestaña «Personas» solo se descongela cuando todo lo anterior esté aprobado e implementado; mientras tanto sigue el estado informativo actual.
+11. Se mantienen documentados y cubiertos los riesgos de `saveDistribution`, `_removeReceipts`, `cleanup_project_before_delete()` y resumen multimoneda.
 
 ---
 
-## 17. Referencias
+## 18. Referencias
 
+- `docs/modelo-colaboracion-y-permisos.md` (referencia conjunta: independencia, matrices aprobadas, escenarios, historial, diseño conceptual, riesgos R1–R14 y plan de fases).
+- `docs/propuesta-suscripciones-compartidas.md` (sistema independiente de suscripciones compartidas, repartos por periodo y aportes).
+- `docs/propuesta-notificaciones-y-recordatorios.md` (sistema general de Notificaciones, recordatorios y preferencias personales; las preferencias no son roles ni permisos).
 - `lib/features/projects/presentation/projects_screens.dart` (`ProjectDetailScreen`, `_MembersTab` informativo).
 - `lib/features/projects/data/projects_repository.dart` (`listMembers`, `addMember`, `updateMemberRole`, `removeMember`).
 - `lib/features/projects/application/projects_controller.dart` (`projectMembersProvider`, acciones de miembros).
@@ -582,7 +690,8 @@ Operaciones atómicas propuestas (sin implementar): `replace_subscription_distri
 - `supabase/migrations/20261118000000_initial_schema.sql` (tablas, helpers, políticas RLS base, notificaciones, actividad).
 - `supabase/migrations/20261118000500_roles_and_profiles.sql` (guardrails de owner/admin, `get_my_profile`, grants de `profiles`).
 - `supabase/migrations/20261118000100_progress_and_search.sql` (`search_profiles`).
-- `supabase/migrations/20261123000100_delete_cleanup.sql` y `20261130000100_storage_cleanup_jobs.sql` (borrado y cola de Storage).
+- `supabase/migrations/20261123000100_delete_cleanup.sql` (`cleanup_project_before_delete`, limpieza de suscripciones/movimientos y Storage) y `20261130000100_storage_cleanup_jobs.sql` / `20261130000200_storage_cleanup_schedule.sql` / `supabase/functions/storage-cleanup/index.ts` (cola y worker).
 - `supabase/migrations/20261129000000_authenticated_table_grants.sql` y `20261130000000_least_privilege_hardening.sql` (privilegios y mínimo privilegio).
-- `lib/features/finance/data/finance_repository.dart` y `docs/propuesta-suscripciones-compartidas.md` (riesgos financieros y operaciones atómicas).
-- `docs/preproduccion.md` (formato de referencia y contexto de preproducción).
+- `supabase/config.toml` (configuración local; `enable_confirmations = false`), `lib/core/router/app_router.dart` (`authGuardRedirect` y ausencia de ruta de invitación), `test/widget/mvp_fixes_project_test.dart` (congelamiento de Personas).
+- `lib/features/finance/data/finance_repository.dart`, `lib/features/finance/domain/finance.dart`, `lib/features/finance/presentation/finance_screens.dart` (riesgos financieros y operaciones atómicas).
+- `docs/preproduccion.md` (formato de referencia y contexto histórico de preproducción; estado remoto no verificado en esta tarea).
