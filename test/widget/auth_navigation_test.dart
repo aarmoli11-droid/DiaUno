@@ -60,6 +60,9 @@ class FakeAuthRepository extends AuthRepository {
   int signOutCalls = 0;
   int resetCalls = 0;
   int updateCalls = 0;
+  String? lastSignInPassword;
+  String? lastSignUpPassword;
+  String? lastUpdatedPassword;
 
   @override
   Session? get currentSession => _session;
@@ -93,6 +96,7 @@ class FakeAuthRepository extends AuthRepository {
   @override
   Future<User> signIn({required String email, required String password}) {
     signInCalls++;
+    lastSignInPassword = password;
     final override = _signInOverride;
     if (override != null) return override();
     signedIn = true;
@@ -106,6 +110,7 @@ class FakeAuthRepository extends AuthRepository {
     required String displayName,
   }) async {
     signUpCalls++;
+    lastSignUpPassword = password;
     return testUser;
   }
 
@@ -126,6 +131,7 @@ class FakeAuthRepository extends AuthRepository {
   @override
   Future<void> updatePassword(String newPassword) async {
     updateCalls++;
+    lastUpdatedPassword = newPassword;
     // El SDK real emite `userUpdated` al guardar la contraseña; el router lo
     // usa para abandonar el estado de recuperación.
     emit(const AuthState(AuthChangeEvent.userUpdated, null));
@@ -201,6 +207,42 @@ Future<void> _enterCredentials(
   await tester.enterText(fields.at(0), email);
   await tester.enterText(fields.at(1), password);
   await tester.pump();
+}
+
+EditableText _editableTextIn(WidgetTester tester, Finder field) =>
+    tester.widget<EditableText>(
+      find.descendant(of: field, matching: find.byType(EditableText)),
+    );
+
+Finder _eyeButtonIn(Finder field) =>
+    find.descendant(of: field, matching: find.byType(IconButton));
+
+Icon _eyeIconIn(WidgetTester tester, Finder field) => tester.widget<Icon>(
+  find.descendant(of: _eyeButtonIn(field), matching: find.byType(Icon)),
+);
+
+void _expectEyeInsideField(WidgetTester tester, Finder field) {
+  final fieldRect = tester.getRect(field);
+  final editableRect = tester.getRect(
+    find.descendant(of: field, matching: find.byType(EditableText)),
+  );
+  final buttonFinder = _eyeButtonIn(field);
+  expect(buttonFinder, findsOneWidget);
+  final buttonRect = tester.getRect(buttonFinder);
+  expect(buttonRect.left, greaterThanOrEqualTo(fieldRect.left - 0.01));
+  expect(buttonRect.right, lessThanOrEqualTo(fieldRect.right + 0.01));
+  expect(buttonRect.top, greaterThanOrEqualTo(fieldRect.top - 0.01));
+  expect(buttonRect.bottom, lessThanOrEqualTo(fieldRect.bottom + 0.01));
+  expect(
+    buttonRect.left,
+    greaterThan(editableRect.center.dx),
+    reason: 'el ojo debe quedar a la derecha del área de texto',
+  );
+  expect(
+    buttonRect.center.dy,
+    closeTo(fieldRect.center.dy, 1),
+    reason: 'el ojo debe quedar centrado verticalmente dentro del campo',
+  );
 }
 
 void main() {
@@ -504,5 +546,412 @@ void main() {
     expect(h.repo.updateCalls, 1);
     expect(h.repo.signOutCalls, 1);
     expect(h.router.state.uri.path, '/auth/login');
+  });
+
+  group('visibilidad de contraseña en autenticación', () {
+    Future<void> verifyLoginToggle(WidgetTester tester, Size size) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      final semantics = tester.ensureSemantics();
+
+      final h = await _pumpApp(tester);
+      await tester.tap(find.text('Iniciar sesión'));
+      await tester.pumpAndSettle();
+      expect(h.router.state.uri.path, '/auth/login');
+
+      final fields = find.byType(TextFormField);
+      expect(fields, findsNWidgets(2));
+      final emailField = fields.at(0);
+      final passwordField = fields.at(1);
+
+      expect(_editableTextIn(tester, emailField).obscureText, isFalse);
+      expect(_editableTextIn(tester, passwordField).obscureText, isTrue);
+      expect(
+        find.descendant(of: emailField, matching: find.byType(IconButton)),
+        findsNothing,
+        reason: 'el correo no debe recibir icono de visibilidad',
+      );
+      expect(
+        find.descendant(
+          of: emailField,
+          matching: find.byIcon(Icons.visibility),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: emailField,
+          matching: find.byIcon(Icons.visibility_off),
+        ),
+        findsNothing,
+      );
+      expect(find.bySemanticsLabel('Mostrar contraseña'), findsOneWidget);
+      expect(find.bySemanticsLabel('Ocultar contraseña'), findsNothing);
+      expect(_eyeIconIn(tester, passwordField).icon, Icons.visibility);
+      expect(
+        _eyeIconIn(tester, passwordField).semanticLabel,
+        'Mostrar contraseña',
+      );
+      expect(
+        tester.widget<IconButton>(_eyeButtonIn(passwordField)).tooltip,
+        'Mostrar contraseña',
+      );
+      _expectEyeInsideField(tester, passwordField);
+      expect(
+        tester.getRect(passwordField).size,
+        tester.getRect(emailField).size,
+        reason: 'la contraseña conserva la altura y el ancho del formulario',
+      );
+
+      const secret = 'clave123456';
+      await tester.enterText(passwordField, secret);
+      await tester.pump();
+      expect(_editableTextIn(tester, passwordField).controller.text, secret);
+      expect(_editableTextIn(tester, passwordField).obscureText, isTrue);
+
+      final fieldRect = tester.getRect(passwordField);
+      final editableFinder = find.descendant(
+        of: passwordField,
+        matching: find.byType(EditableText),
+      );
+      final editableRect = tester.getRect(editableFinder);
+      final eyeRect = tester.getRect(_eyeButtonIn(passwordField));
+
+      await tester.tap(_eyeButtonIn(passwordField));
+      await tester.pumpAndSettle();
+      expect(_editableTextIn(tester, passwordField).obscureText, isFalse);
+      expect(_eyeIconIn(tester, passwordField).icon, Icons.visibility_off);
+      expect(
+        _eyeIconIn(tester, passwordField).semanticLabel,
+        'Ocultar contraseña',
+      );
+      expect(
+        tester.widget<IconButton>(_eyeButtonIn(passwordField)).tooltip,
+        'Ocultar contraseña',
+      );
+      expect(find.bySemanticsLabel('Ocultar contraseña'), findsOneWidget);
+      expect(find.bySemanticsLabel('Mostrar contraseña'), findsNothing);
+      expect(_editableTextIn(tester, passwordField).controller.text, secret);
+      expect(
+        tester.getRect(passwordField),
+        fieldRect,
+        reason: 'mostrar la contraseña no cambia el tamaño del campo',
+      );
+      expect(
+        tester.getRect(editableFinder),
+        editableRect,
+        reason: 'mostrar la contraseña no desplaza el texto',
+      );
+      expect(tester.getRect(_eyeButtonIn(passwordField)), eyeRect);
+      _expectEyeInsideField(tester, passwordField);
+
+      await tester.tap(_eyeButtonIn(passwordField));
+      await tester.pumpAndSettle();
+      expect(_editableTextIn(tester, passwordField).obscureText, isTrue);
+      expect(_eyeIconIn(tester, passwordField).icon, Icons.visibility);
+      expect(
+        _eyeIconIn(tester, passwordField).semanticLabel,
+        'Mostrar contraseña',
+      );
+      expect(
+        tester.widget<IconButton>(_eyeButtonIn(passwordField)).tooltip,
+        'Mostrar contraseña',
+      );
+      expect(find.bySemanticsLabel('Mostrar contraseña'), findsOneWidget);
+      expect(find.bySemanticsLabel('Ocultar contraseña'), findsNothing);
+      expect(_editableTextIn(tester, passwordField).controller.text, secret);
+      expect(tester.getRect(passwordField), fieldRect);
+      expect(tester.getRect(editableFinder), editableRect);
+      expect(tester.getRect(_eyeButtonIn(passwordField)), eyeRect);
+
+      await tester.enterText(emailField, 'correo-sin-arroba');
+      await tester.enterText(passwordField, '123');
+      await tester.tap(find.text('Continuar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Introduce un correo válido'), findsOneWidget);
+      expect(find.text('Mínimo 6 caracteres'), findsOneWidget);
+      expect(h.repo.signInCalls, 0);
+
+      await tester.enterText(emailField, 'prueba@diauno.test');
+      await tester.enterText(passwordField, secret);
+      await tester.tap(_eyeButtonIn(passwordField));
+      await tester.pump();
+      expect(_editableTextIn(tester, passwordField).obscureText, isFalse);
+      await tester.tap(find.text('Continuar'));
+      await tester.pumpAndSettle();
+      expect(h.repo.signInCalls, 1);
+      expect(h.repo.lastSignInPassword, secret);
+      expect(h.router.state.uri.path, '/home');
+      expect(tester.takeException(), isNull);
+      semantics.dispose();
+    }
+
+    testWidgets(
+      'login en móvil: inicia oculta, muestra, oculta y conserva texto y layout',
+      (tester) async {
+        await verifyLoginToggle(tester, const Size(390, 844));
+      },
+    );
+
+    testWidgets(
+      'login en escritorio: inicia oculta, muestra, oculta y conserva texto y layout',
+      (tester) async {
+        await verifyLoginToggle(tester, const Size(1200, 900));
+      },
+    );
+
+    testWidgets(
+      'registro: el ojo solo está en contraseña, alterna y la validación sigue activa',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final h = await _pumpApp(tester);
+        await tester.tap(find.text('Crear cuenta'));
+        await tester.pumpAndSettle();
+        expect(h.router.state.uri.path, '/auth/register');
+
+        final fields = find.byType(TextFormField);
+        expect(fields, findsNWidgets(3));
+        final nameField = fields.at(0);
+        final emailField = fields.at(1);
+        final passwordField = fields.at(2);
+
+        for (final other in [nameField, emailField]) {
+          expect(
+            find.descendant(of: other, matching: find.byType(IconButton)),
+            findsNothing,
+          );
+          expect(
+            find.descendant(of: other, matching: find.byIcon(Icons.visibility)),
+            findsNothing,
+          );
+          expect(
+            find.descendant(
+              of: other,
+              matching: find.byIcon(Icons.visibility_off),
+            ),
+            findsNothing,
+          );
+        }
+        expect(_editableTextIn(tester, passwordField).obscureText, isTrue);
+        expect(find.bySemanticsLabel('Mostrar contraseña'), findsOneWidget);
+        expect(find.bySemanticsLabel('Ocultar contraseña'), findsNothing);
+        _expectEyeInsideField(tester, passwordField);
+        expect(
+          tester.getRect(passwordField).size,
+          tester.getRect(emailField).size,
+          reason: 'la contraseña conserva la altura y el ancho del formulario',
+        );
+
+        const secret = 'secreta123';
+        await tester.enterText(nameField, 'Ana');
+        await tester.enterText(emailField, 'ana@diauno.test');
+        await tester.enterText(passwordField, secret);
+        await tester.pump();
+
+        final fieldRect = tester.getRect(passwordField);
+        final editableFinder = find.descendant(
+          of: passwordField,
+          matching: find.byType(EditableText),
+        );
+        final editableRect = tester.getRect(editableFinder);
+
+        await tester.tap(_eyeButtonIn(passwordField));
+        await tester.pumpAndSettle();
+        expect(_editableTextIn(tester, passwordField).obscureText, isFalse);
+        expect(_eyeIconIn(tester, passwordField).icon, Icons.visibility_off);
+        expect(find.bySemanticsLabel('Ocultar contraseña'), findsOneWidget);
+        expect(find.bySemanticsLabel('Mostrar contraseña'), findsNothing);
+        expect(_editableTextIn(tester, passwordField).controller.text, secret);
+        expect(tester.getRect(passwordField), fieldRect);
+        expect(tester.getRect(editableFinder), editableRect);
+
+        await tester.tap(_eyeButtonIn(passwordField));
+        await tester.pumpAndSettle();
+        expect(_editableTextIn(tester, passwordField).obscureText, isTrue);
+        expect(_eyeIconIn(tester, passwordField).icon, Icons.visibility);
+        expect(find.bySemanticsLabel('Mostrar contraseña'), findsOneWidget);
+        expect(find.bySemanticsLabel('Ocultar contraseña'), findsNothing);
+        expect(_editableTextIn(tester, passwordField).controller.text, secret);
+        expect(tester.getRect(passwordField), fieldRect);
+        expect(tester.getRect(editableFinder), editableRect);
+
+        await tester.enterText(nameField, '');
+        await tester.enterText(emailField, 'correo-sin-arroba');
+        await tester.enterText(passwordField, '123');
+        await tester.tap(find.text('Continuar'));
+        await tester.pumpAndSettle();
+        expect(find.text('Escribe tu nombre'), findsOneWidget);
+        expect(find.text('Introduce un correo válido'), findsOneWidget);
+        expect(find.text('Mínimo 6 caracteres'), findsOneWidget);
+        expect(h.repo.signUpCalls, 0);
+
+        await tester.enterText(nameField, 'Ana');
+        await tester.enterText(emailField, 'ana@diauno.test');
+        await tester.enterText(passwordField, secret);
+        await tester.tap(_eyeButtonIn(passwordField));
+        await tester.pump();
+        expect(_editableTextIn(tester, passwordField).obscureText, isFalse);
+        await tester.tap(find.text('Continuar'));
+        await tester.pumpAndSettle();
+        expect(h.repo.signUpCalls, 1);
+        expect(h.repo.lastSignUpPassword, secret);
+        expect(
+          find.text(
+            'Revisa tu correo para confirmar la cuenta. Después podrás iniciar sesión.',
+          ),
+          findsOneWidget,
+        );
+        expect(h.router.state.uri.path, '/auth/register');
+        expect(tester.takeException(), isNull);
+        semantics.dispose();
+      },
+    );
+
+    testWidgets(
+      'nueva contraseña: los dos campos alternan su estado de forma independiente y validan',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final h = await _pumpApp(tester);
+        h.repo.emit(const AuthState(AuthChangeEvent.passwordRecovery, null));
+        await tester.pumpAndSettle();
+        expect(h.router.state.uri.path, '/auth/new-password');
+
+        final fields = find.byType(TextFormField);
+        expect(fields, findsNWidgets(2));
+        final firstField = fields.at(0);
+        final secondField = fields.at(1);
+
+        expect(_editableTextIn(tester, firstField).obscureText, isTrue);
+        expect(_editableTextIn(tester, secondField).obscureText, isTrue);
+        expect(find.bySemanticsLabel('Mostrar contraseña'), findsNWidgets(2));
+        expect(find.bySemanticsLabel('Ocultar contraseña'), findsNothing);
+        _expectEyeInsideField(tester, firstField);
+        _expectEyeInsideField(tester, secondField);
+        expect(
+          tester.getRect(firstField).size,
+          tester.getRect(secondField).size,
+        );
+        expect(find.byIcon(Icons.visibility), findsNWidgets(2));
+        expect(find.byIcon(Icons.visibility_off), findsNothing);
+
+        const firstValue = 'clave123456';
+        const secondValue = 'clave654321';
+        await tester.enterText(firstField, firstValue);
+        await tester.enterText(secondField, secondValue);
+        await tester.pump();
+
+        final firstRect = tester.getRect(firstField);
+        final secondRect = tester.getRect(secondField);
+        final firstEditableFinder = find.descendant(
+          of: firstField,
+          matching: find.byType(EditableText),
+        );
+        final secondEditableFinder = find.descendant(
+          of: secondField,
+          matching: find.byType(EditableText),
+        );
+        final firstEditableRect = tester.getRect(firstEditableFinder);
+        final secondEditableRect = tester.getRect(secondEditableFinder);
+
+        await tester.tap(_eyeButtonIn(firstField));
+        await tester.pumpAndSettle();
+        expect(_editableTextIn(tester, firstField).obscureText, isFalse);
+        expect(_editableTextIn(tester, secondField).obscureText, isTrue);
+        expect(_eyeIconIn(tester, firstField).icon, Icons.visibility_off);
+        expect(_eyeIconIn(tester, secondField).icon, Icons.visibility);
+        expect(find.bySemanticsLabel('Ocultar contraseña'), findsOneWidget);
+        expect(find.bySemanticsLabel('Mostrar contraseña'), findsOneWidget);
+        expect(_editableTextIn(tester, firstField).controller.text, firstValue);
+        expect(
+          _editableTextIn(tester, secondField).controller.text,
+          secondValue,
+        );
+        expect(tester.getRect(firstField), firstRect);
+        expect(tester.getRect(secondField), secondRect);
+        expect(tester.getRect(firstEditableFinder), firstEditableRect);
+        expect(tester.getRect(secondEditableFinder), secondEditableRect);
+
+        await tester.tap(_eyeButtonIn(secondField));
+        await tester.pumpAndSettle();
+        expect(_editableTextIn(tester, firstField).obscureText, isFalse);
+        expect(_editableTextIn(tester, secondField).obscureText, isFalse);
+        expect(find.bySemanticsLabel('Ocultar contraseña'), findsNWidgets(2));
+        expect(find.bySemanticsLabel('Mostrar contraseña'), findsNothing);
+        expect(
+          _editableTextIn(tester, secondField).controller.text,
+          secondValue,
+        );
+
+        await tester.tap(_eyeButtonIn(firstField));
+        await tester.pumpAndSettle();
+        expect(_editableTextIn(tester, firstField).obscureText, isTrue);
+        expect(_editableTextIn(tester, secondField).obscureText, isFalse);
+        expect(_eyeIconIn(tester, firstField).icon, Icons.visibility);
+        expect(_eyeIconIn(tester, secondField).icon, Icons.visibility_off);
+        expect(find.bySemanticsLabel('Mostrar contraseña'), findsOneWidget);
+        expect(find.bySemanticsLabel('Ocultar contraseña'), findsOneWidget);
+        expect(_editableTextIn(tester, firstField).controller.text, firstValue);
+        expect(
+          _editableTextIn(tester, secondField).controller.text,
+          secondValue,
+        );
+
+        await tester.tap(find.text('Continuar'));
+        await tester.pumpAndSettle();
+        expect(find.text('Las contraseñas no coinciden'), findsOneWidget);
+        expect(h.repo.updateCalls, 0);
+
+        await tester.enterText(secondField, firstValue);
+        await tester.tap(find.text('Continuar'));
+        await tester.pumpAndSettle();
+        expect(h.repo.updateCalls, 1);
+        expect(h.repo.lastUpdatedPassword, firstValue);
+        expect(h.router.state.uri.path, '/auth/login');
+        expect(tester.takeException(), isNull);
+        semantics.dispose();
+      },
+    );
+
+    testWidgets(
+      'recuperar acceso: el campo de correo no recibe icono de visibilidad',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        final h = await _pumpApp(tester);
+        await tester.tap(find.text('Iniciar sesión'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Olvidé mi contraseña'));
+        await tester.pumpAndSettle();
+        expect(h.router.state.uri.path, '/auth/reset');
+
+        final emailField = find.byType(TextFormField);
+        expect(emailField, findsOneWidget);
+        expect(
+          find.descendant(of: emailField, matching: find.byType(IconButton)),
+          findsNothing,
+        );
+        expect(find.byIcon(Icons.visibility), findsNothing);
+        expect(find.byIcon(Icons.visibility_off), findsNothing);
+        expect(find.bySemanticsLabel('Mostrar contraseña'), findsNothing);
+        expect(find.bySemanticsLabel('Ocultar contraseña'), findsNothing);
+
+        await tester.enterText(emailField, 'prueba@diauno.test');
+        await tester.tap(find.text('Continuar'));
+        await tester.pumpAndSettle();
+        expect(h.repo.resetCalls, 1);
+        expect(
+          find.text(
+            'Si el correo está registrado, recibirás un enlace para elegir '
+            'una contraseña nueva.',
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+        semantics.dispose();
+      },
+    );
   });
 }

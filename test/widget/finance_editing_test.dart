@@ -1343,14 +1343,122 @@ void main() {
           findsOneWidget,
           reason: 'el hueco del check está reservado en $name',
         );
+        final trailing = find.byKey(
+          ValueKey('finance-period-trailing-slot-$name'),
+        );
+        expect(
+          trailing,
+          findsOneWidget,
+          reason: 'el hueco derecho está reservado en $name',
+        );
+        expect(
+          find.descendant(of: trailing, matching: find.byType(Icon)),
+          findsNothing,
+          reason: 'el hueco derecho de $name permanece vacío',
+        );
       }
     }
 
-    void expectPillRow(WidgetTester tester, String key, Palette p) {
-      final row = find.byKey(ValueKey(key));
-      expect(row, findsOneWidget);
-      expect(tester.getSize(row).height, 40);
-      final container = tester.widget<Container>(row);
+    void expectSymmetricOption(
+      WidgetTester tester,
+      String name,
+      String label, {
+      required bool selected,
+    }) {
+      final option = find.byKey(ValueKey('finance-period-$name'));
+      final slot = find.byKey(ValueKey('finance-period-check-slot-$name'));
+      final trailing = find.byKey(
+        ValueKey('finance-period-trailing-slot-$name'),
+      );
+      final labelFinder = find.descendant(
+        of: option,
+        matching: find.text(label),
+      );
+      expect(option, findsOneWidget);
+      expect(slot, findsOneWidget, reason: '$name: hueco del check');
+      expect(trailing, findsOneWidget, reason: '$name: hueco derecho');
+      expect(labelFinder, findsOneWidget, reason: '$name: etiqueta $label');
+
+      final optionRect = tester.getRect(option);
+      final slotRect = tester.getRect(slot);
+      final trailingRect = tester.getRect(trailing);
+      final labelRect = tester.getRect(labelFinder);
+
+      expect(
+        slotRect.width,
+        closeTo(trailingRect.width, 0.01),
+        reason: '$name: ambos huecos deben medir lo mismo de ancho',
+      );
+      expect(
+        slotRect.height,
+        closeTo(trailingRect.height, 0.01),
+        reason: '$name: ambos huecos deben medir lo mismo de alto',
+      );
+      expect(slotRect.width, greaterThan(0));
+      expect(
+        slotRect.left - optionRect.left,
+        closeTo(optionRect.right - trailingRect.right, 0.05),
+        reason: '$name: padding simétrico',
+      );
+
+      final leftGap = labelRect.left - slotRect.right;
+      final rightGap = trailingRect.left - labelRect.right;
+      expect(
+        leftGap,
+        closeTo(rightGap, 0.05),
+        reason: '$name: separación simétrica alrededor de $label',
+      );
+      expect(leftGap, greaterThanOrEqualTo(-0.01));
+      expect(
+        labelRect.left - optionRect.left,
+        closeTo(optionRect.right - labelRect.right, 0.05),
+        reason: '$name: espacio izquierdo y derecho iguales para $label',
+      );
+      expect(
+        labelRect.center.dx,
+        closeTo(optionRect.center.dx, 0.05),
+        reason: '$name: etiqueta $label centrada entre ambos huecos',
+      );
+      expect(
+        slotRect.center.dy,
+        closeTo(optionRect.center.dy, 0.05),
+        reason: '$name: hueco izquierdo centrado en altura',
+      );
+      expect(
+        trailingRect.center.dy,
+        closeTo(optionRect.center.dy, 0.05),
+        reason: '$name: hueco derecho centrado en altura',
+      );
+      expect(
+        find.descendant(of: trailing, matching: find.byType(Icon)),
+        findsNothing,
+        reason: '$name: el hueco derecho está vacío',
+      );
+
+      final check = find.byKey(ValueKey('finance-period-check-$name'));
+      if (selected) {
+        expect(check, findsOneWidget);
+        final checkRect = tester.getRect(check);
+        expect(checkRect.left, greaterThanOrEqualTo(slotRect.left - 0.01));
+        expect(checkRect.top, greaterThanOrEqualTo(slotRect.top - 0.01));
+        expect(checkRect.right, lessThanOrEqualTo(slotRect.right + 0.01));
+        expect(checkRect.bottom, lessThanOrEqualTo(slotRect.bottom + 0.01));
+        expect(
+          checkRect.center.dx,
+          closeTo(slotRect.center.dx, 0.05),
+          reason: '$name: check dentro del hueco izquierdo',
+        );
+        expect(checkRect.center.dy, closeTo(slotRect.center.dy, 0.05));
+      } else {
+        expect(check, findsNothing);
+      }
+    }
+
+    void expectPillSelector(WidgetTester tester, Palette p) {
+      final selector = find.byKey(const ValueKey('finance-period-selector'));
+      expect(selector, findsOneWidget);
+      expect(tester.getSize(selector).height, 40);
+      final container = tester.widget<Container>(selector);
       final decoration = container.decoration! as BoxDecoration;
       expect(decoration.color, p.surface);
       expect(decoration.borderRadius, BorderRadius.circular(AppRadius.pill));
@@ -1359,6 +1467,15 @@ void main() {
       final border = foreground.border! as Border;
       expect(border.top.width, 1);
       expect(border.top.color, p.border);
+      final dividers = tester.widgetList<VerticalDivider>(
+        find.descendant(of: selector, matching: find.byType(VerticalDivider)),
+      );
+      expect(dividers, hasLength(3));
+      for (final divider in dividers) {
+        expect(divider.width, 1);
+        expect(divider.thickness, 1);
+        expect(divider.color, p.border);
+      }
     }
 
     testWidgets(
@@ -1384,6 +1501,13 @@ void main() {
             const Size(18, 18),
           );
           expect(
+            tester.getSize(
+              find.byKey(ValueKey('finance-period-trailing-slot-$name')),
+            ),
+            const Size(18, 18),
+            reason: '$name: hueco derecho igual al izquierdo',
+          );
+          expect(
             find.descendant(of: option, matching: find.byType(InkWell)),
             findsOneWidget,
           );
@@ -1397,8 +1521,11 @@ void main() {
           expect(ink.splashFactory, same(NoSplash.splashFactory));
           expect(tester.widget<Text>(find.text(label)).style?.color, p.text);
         }
-        expectPillRow(tester, 'finance-period-row-0', p);
+        expectPillSelector(tester, p);
         expectSelectedCheck('month');
+        for (final (_, label, name) in opciones) {
+          expectSymmetricOption(tester, name, label, selected: name == 'month');
+        }
 
         final active = periodDecoration(tester, 'month');
         expect(active.color, p.surfaceMuted);
@@ -1417,12 +1544,18 @@ void main() {
         expect(activeCheck.color, p.text);
 
         final rectsBefore = <String, Rect>{
+          'selector': tester.getRect(
+            find.byKey(const ValueKey('finance-period-selector')),
+          ),
           for (final (_, _, name) in opciones) ...{
             'button-$name': tester.getRect(
               find.byKey(ValueKey('finance-period-$name')),
             ),
             'slot-$name': tester.getRect(
               find.byKey(ValueKey('finance-period-check-slot-$name')),
+            ),
+            'trailing-$name': tester.getRect(
+              find.byKey(ValueKey('finance-period-trailing-slot-$name')),
             ),
           },
           for (final (_, label, _) in opciones)
@@ -1433,6 +1566,9 @@ void main() {
         await tester.pumpAndSettle();
 
         expectSelectedCheck('day');
+        for (final (_, label, name) in opciones) {
+          expectSymmetricOption(tester, name, label, selected: name == 'day');
+        }
         expect(periodDecoration(tester, 'day').color, p.surfaceMuted);
         expect(periodDecoration(tester, 'month').color, p.surface);
         final dayCheck = tester.widget<Icon>(
@@ -1455,6 +1591,13 @@ void main() {
             rectsBefore['slot-$name'],
             reason: 'el hueco del check de $name debe ser estable',
           );
+          expect(
+            tester.getRect(
+              find.byKey(ValueKey('finance-period-trailing-slot-$name')),
+            ),
+            rectsBefore['trailing-$name'],
+            reason: 'el hueco derecho de $name debe ser estable',
+          );
         }
         for (final (_, label, _) in opciones) {
           expect(
@@ -1463,6 +1606,11 @@ void main() {
             reason: 'el texto $label no debe desplazarse',
           );
         }
+        expect(
+          tester.getRect(find.byKey(const ValueKey('finance-period-selector'))),
+          rectsBefore['selector'],
+          reason: 'el selector completo conserva su tamaño y posición',
+        );
         expect(repo.transactionReads, 1);
         expect(tester.takeException(), isNull);
       },
@@ -1710,9 +1858,9 @@ void main() {
     );
 
     testWidgets(
-      'se adapta sin desbordes ni desplazamientos de móvil a escritorio',
+      'se adapta sin desbordes en una sola fila centrada de 320 a escritorio',
       (tester) async {
-        for (final width in [320.0, 390.0, 768.0, 1200.0]) {
+        for (final width in [320.0, 360.0, 390.0, 430.0, 768.0, 1200.0]) {
           final repo = _FinanceFake();
           await _pumpFinance(tester, repo, size: Size(width, 900));
           expect(tester.takeException(), isNull, reason: 'ancho $width');
@@ -1729,10 +1877,28 @@ void main() {
             findsNothing,
             reason: 'el selector no debe depender de scroll horizontal',
           );
+          expectPillSelector(tester, AppColors.light);
+
           final selectorRect = tester.getRect(selector);
-          expect(selectorRect.left, greaterThanOrEqualTo(0));
-          expect(selectorRect.right, lessThanOrEqualTo(width));
-          expect(selectorRect.height, width < 480 ? 88 : 40);
+          expect(selectorRect.height, 40);
+          expect(selectorRect.left, greaterThanOrEqualTo(AppSpacing.lg - 0.5));
+          expect(
+            selectorRect.right,
+            lessThanOrEqualTo(width - AppSpacing.lg + 0.5),
+          );
+          expect(
+            (selectorRect.center.dx - width / 2).abs(),
+            lessThanOrEqualTo(0.5),
+            reason: 'ancho $width: el selector debe quedar centrado',
+          );
+          for (final (_, label, name) in opciones) {
+            expectSymmetricOption(
+              tester,
+              name,
+              label,
+              selected: name == 'month',
+            );
+          }
 
           final buttons = <String, Rect>{
             for (final (_, _, name) in opciones)
@@ -1740,44 +1906,62 @@ void main() {
                 find.byKey(ValueKey('finance-period-$name')),
               ),
           };
-          for (final (_, label, _) in opciones) {
+          for (final (_, label, name) in opciones) {
             expect(find.text(label), findsOneWidget);
-            final textRect = tester.getRect(find.text(label));
-            expect(textRect.left, greaterThanOrEqualTo(0));
-            expect(textRect.right, lessThanOrEqualTo(width));
-            expect(textRect.bottom, lessThanOrEqualTo(900));
+            final rect = buttons[name]!;
+            expect(
+              rect.top,
+              closeTo(buttons['day']!.top, 0.5),
+              reason:
+                  'ancho $width: las cuatro opciones deben estar en una fila',
+            );
+            expect(rect.height, 40);
+            expect(
+              rect.width,
+              greaterThanOrEqualTo(48),
+              reason: 'ancho $width: zona táctil de $name',
+            );
+            expect(rect.left, greaterThanOrEqualTo(selectorRect.left - 0.5));
+            expect(rect.right, lessThanOrEqualTo(selectorRect.right + 0.5));
           }
 
-          if (width < 480) {
-            expect(selectorRect.left, closeTo(16, 0.5));
-            expect(selectorRect.width, closeTo(width - 32, 0.5));
-            // Dos filas de dos opciones iguales.
-            expect(buttons['day']!.top, buttons['week']!.top);
-            expect(buttons['month']!.top, buttons['range']!.top);
-            expect(buttons['month']!.top, greaterThan(buttons['day']!.bottom));
-            expect(buttons['day']!.width, closeTo(buttons['week']!.width, 0.5));
+          final dividers = find.descendant(
+            of: selector,
+            matching: find.byType(VerticalDivider),
+          );
+          expect(dividers, findsNWidgets(3));
+          for (var i = 0; i < opciones.length - 1; i++) {
+            final divider = tester.getRect(dividers.at(i));
             expect(
-              buttons['month']!.width,
-              closeTo(buttons['range']!.width, 0.5),
+              divider.left,
+              closeTo(buttons[opciones[i].$3]!.right, 0.5),
+              reason: 'ancho $width: separador tras ${opciones[i].$3}',
             );
-            expectPillRow(tester, 'finance-period-row-0', AppColors.light);
-            expectPillRow(tester, 'finance-period-row-2', AppColors.light);
-          } else {
-            expect(selectorRect.width, closeTo(560, 0.5));
-            expect(selectorRect.left, closeTo((width - 560) / 2, 0.5));
-            for (final (_, _, name) in opciones) {
-              expect(buttons[name]!.top, closeTo(buttons['day']!.top, 0.5));
-              expect(buttons[name]!.height, 40);
-            }
             expect(
-              buttons['day']!.width,
-              closeTo(buttons['range']!.width, 0.5),
+              divider.right,
+              closeTo(buttons[opciones[i + 1].$3]!.left, 0.5),
             );
-            expectPillRow(tester, 'finance-period-row-0', AppColors.light);
-            expect(
-              find.byKey(const ValueKey('finance-period-row-2')),
-              findsNothing,
-            );
+          }
+
+          expect(
+            buttons.values.map((rect) => rect.width).toSet().length,
+            greaterThan(1),
+            reason:
+                'ancho $width: los segmentos no pueden tener todos igual ancho',
+          );
+          expect(
+            buttons['week']!.width,
+            greaterThan(buttons['day']!.width),
+            reason: 'ancho $width: Semana necesita más ancho que Día',
+          );
+          expect(
+            buttons['range']!.width,
+            greaterThan(buttons['month']!.width),
+            reason: 'ancho $width: Rango necesita más ancho que Mes',
+          );
+          if (width >= 768) {
+            expect(selectorRect.width, lessThan(560));
+            expect(selectorRect.width, lessThan(width - 2 * AppSpacing.lg));
           }
 
           final slots = <String, Rect>{
@@ -1786,9 +1970,66 @@ void main() {
                 find.byKey(ValueKey('finance-period-check-slot-$name')),
               ),
           };
+          final trailingSlots = <String, Rect>{
+            for (final (_, _, name) in opciones)
+              name: tester.getRect(
+                find.byKey(ValueKey('finance-period-trailing-slot-$name')),
+              ),
+          };
+          final labels = <String, Rect>{
+            for (final (_, label, _) in opciones)
+              label: tester.getRect(find.text(label)),
+          };
+          final slotScale = slots['day']!.width / 18;
+          final dayGap = labels['Día']!.left - slots['day']!.right;
+          final dayPadding = slots['day']!.left - buttons['day']!.left;
+          expect(
+            slotScale,
+            greaterThan(0),
+            reason: 'ancho $width: el hueco debe conservar espacio útil',
+          );
+          expect(
+            slotScale,
+            lessThanOrEqualTo(1.0001),
+            reason: 'ancho $width: el hueco no debe superar 18 px',
+          );
+          expect(
+            dayGap,
+            closeTo(AppSpacing.xs * slotScale, 0.05),
+            reason: 'ancho $width: separación proporcional al hueco',
+          );
+          expect(
+            dayPadding,
+            closeTo(AppSpacing.xs * slotScale, 0.05),
+            reason: 'ancho $width: padding proporcional al hueco',
+          );
+          for (final (_, _, name) in opciones) {
+            expect(
+              trailingSlots[name]!.width,
+              closeTo(slots[name]!.width, 0.01),
+              reason: 'ancho $width: huecos izquierdo y derecho iguales',
+            );
+          }
+          if (width == 320) {
+            expect(
+              slotScale,
+              lessThan(1),
+              reason: 'en 320 px los espacios se ajustan proporcionalmente',
+            );
+            expect(dayGap, lessThan(AppSpacing.xs));
+            expect(dayPadding, lessThan(AppSpacing.xs));
+          }
+          if (width >= 768) {
+            expect(slots['day']!.width, closeTo(18, 0.01));
+            expect(dayGap, closeTo(AppSpacing.xs, 0.05));
+            expect(dayPadding, closeTo(AppSpacing.xs, 0.05));
+          }
           await tester.tap(find.byKey(const ValueKey('finance-period-day')));
           await tester.pumpAndSettle();
           expectSelectedCheck('day');
+          for (final (_, label, name) in opciones) {
+            expectSymmetricOption(tester, name, label, selected: name == 'day');
+          }
           for (final (_, _, name) in opciones) {
             expect(
               tester.getRect(find.byKey(ValueKey('finance-period-$name'))),
@@ -1802,7 +2043,26 @@ void main() {
               slots[name],
               reason: 'ancho $width: hueco $name estable',
             );
+            expect(
+              tester.getRect(
+                find.byKey(ValueKey('finance-period-trailing-slot-$name')),
+              ),
+              trailingSlots[name],
+              reason: 'ancho $width: hueco derecho $name estable',
+            );
           }
+          for (final (_, label, _) in opciones) {
+            expect(
+              tester.getRect(find.text(label)),
+              labels[label],
+              reason: 'ancho $width: texto $label estable',
+            );
+          }
+          expect(
+            tester.getRect(selector),
+            selectorRect,
+            reason: 'ancho $width: el selector conserva su geometría',
+          );
           expect(tester.takeException(), isNull, reason: 'ancho $width');
         }
       },
@@ -1815,7 +2075,7 @@ void main() {
       await _pumpFinance(tester, repo, theme: AppTheme.dark());
       final p = AppColors.dark;
       expect(p.surface, isNot(AppColors.light.surface));
-      expectPillRow(tester, 'finance-period-row-0', p);
+      expectPillSelector(tester, p);
 
       final active = periodDecoration(tester, 'month');
       expect(active.color, p.surfaceMuted);
@@ -1838,5 +2098,85 @@ void main() {
       expect(periodDecoration(tester, 'month').color, p.surface);
       expect(tester.takeException(), isNull);
     });
+  });
+
+  group('botón flotante de finanzas', () {
+    testWidgets(
+      'en móvil queda a la altura de los FAB del shell y conserva su acción',
+      (tester) async {
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+        tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+        addTearDown(() {
+          tester.view.resetPadding();
+          tester.view.resetViewPadding();
+        });
+        final repo = _FinanceFake();
+        final router = await _pumpFinance(
+          tester,
+          repo,
+          size: const Size(390, 844),
+        );
+
+        final fab = find.byType(FloatingActionButton);
+        expect(fab, findsOneWidget);
+        expect(find.byTooltip('Registrar movimiento'), findsOneWidget);
+        expect(
+          find.descendant(of: fab, matching: find.byIcon(Icons.add)),
+          findsOneWidget,
+        );
+        final rect = tester.getRect(fab);
+        expect(rect.size, const Size(56, 56));
+        expect(rect.right, closeTo(390 - 16, 0.5));
+        // Misma posición vertical que un FAB del shell móvil: 16 px sobre el
+        // área segura más 64 px de la barra inferior (56 de barra + 8 margen).
+        expect(rect.bottom, closeTo(844 - 34 - 16 - 64, 0.5));
+
+        await tester.tap(fab);
+        await tester.pumpAndSettle();
+        expect(router.state.uri.path, '/finance/new');
+        expect(find.text('Registrar movimiento'), findsOneWidget);
+      },
+    );
+
+    testWidgets('en escritorio conserva la posición estándar sin hueco extra', (
+      tester,
+    ) async {
+      final repo = _FinanceFake();
+      await _pumpFinance(tester, repo, size: const Size(1200, 900));
+      final rect = tester.getRect(find.byType(FloatingActionButton));
+      expect(rect.right, closeTo(1200 - 16, 0.5));
+      expect(rect.bottom, closeTo(900 - 16, 0.5));
+    });
+
+    testWidgets(
+      'la lista reserva espacio para que el último movimiento no quede tapado',
+      (tester) async {
+        tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+        tester.view.viewPadding = const FakeViewPadding(top: 47, bottom: 34);
+        addTearDown(() {
+          tester.view.resetPadding();
+          tester.view.resetViewPadding();
+        });
+        final repo = _FinanceFake(
+          transactions: [
+            for (var i = 0; i < 14; i++)
+              _transaction(id: 'tx-$i', description: 'Movimiento $i'),
+          ],
+        );
+        await _pumpFinance(tester, repo, size: const Size(390, 844));
+
+        final fabRect = tester.getRect(find.byType(FloatingActionButton));
+        await tester.drag(find.byType(ListView), const Offset(0, -3000));
+        await tester.pumpAndSettle();
+        final lastTile = find.byKey(const ValueKey('transaction-tile-tx-13'));
+        expect(lastTile, findsOneWidget);
+        expect(
+          tester.getRect(lastTile).bottom,
+          lessThanOrEqualTo(fabRect.top + 0.5),
+          reason: 'el último movimiento debe quedar por encima del FAB',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

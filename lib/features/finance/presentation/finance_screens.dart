@@ -16,6 +16,15 @@ import '../../projects/application/projects_controller.dart';
 import '../application/finance_controller.dart';
 import '../domain/finance.dart';
 
+/// Hueco que ocupa la barra inferior móvil del shell (56 de barra + 8 de
+/// margen). Finanzas vive fuera del shell, así que eleva su FAB lo mismo que
+/// las pantallas que sí están dentro para conservar la misma posición.
+const double _mobileShellFabLift = 56 + 8;
+const double _fabSize = 56;
+const double _fabMargin = 16;
+const double _fabContentGap = 16;
+const double _fabListClearance = _fabSize + _fabMargin + _fabContentGap;
+
 class FinanceScreen extends ConsumerStatefulWidget {
   const FinanceScreen({super.key});
 
@@ -31,6 +40,9 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
   @override
   Widget build(BuildContext context) {
     final p = paletteFor(context);
+    final mobileShell = MediaQuery.sizeOf(context).width < 900;
+    final fabLift = mobileShell ? _mobileShellFabLift : 0.0;
+    final listBottomInset = _fabListClearance + fabLift;
     final currentUserId = ref.watch(currentUserProvider)?.id;
     final transactions = ref.watch(
       transactionsProvider((from: null, to: null)),
@@ -108,8 +120,9 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                   itemCount: 6,
                   padding: EdgeInsets.symmetric(horizontal: AppSpacing.lg),
                 ),
-                emptyBuilder: (context) => const SingleChildScrollView(
-                  child: EmptyState(
+                emptyBuilder: (context) => SingleChildScrollView(
+                  padding: EdgeInsets.only(bottom: listBottomInset),
+                  child: const EmptyState(
                     icon: Icons.receipt_long_outlined,
                     title: 'Sin movimientos',
                     message:
@@ -117,8 +130,11 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
                   ),
                 ),
                 builder: (context, list) => ListView.separated(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.lg,
+                  padding: EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    0,
+                    AppSpacing.lg,
+                    listBottomInset,
                   ),
                   itemCount: list.length,
                   separatorBuilder: (_, _) => const Divider(height: 1),
@@ -184,10 +200,13 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        tooltip: 'Registrar movimiento',
-        onPressed: () => context.push('/finance/new'),
-        child: const Icon(Icons.add),
+      floatingActionButton: Padding(
+        padding: EdgeInsets.only(bottom: fabLift),
+        child: FloatingActionButton(
+          tooltip: 'Registrar movimiento',
+          onPressed: () => context.push('/finance/new'),
+          child: const Icon(Icons.add),
+        ),
       ),
     );
   }
@@ -220,12 +239,14 @@ class _FinanceScreenState extends ConsumerState<FinanceScreen> {
   }
 }
 
-/// Selector de periodo con las cuatro opciones del diseño anterior.
+/// Selector de periodo compacto.
 ///
-/// Conserva la forma redondeada tipo píldora y la altura compacta de 40 px,
-/// pero reserva el hueco del check en todas las opciones para que al activar
-/// una no cambien las dimensiones ni se desplacen los textos. En pantallas
-/// estrechas usa dos filas de dos opciones para evitar desbordes.
+/// Conserva la forma de píldora y la altura de 40 px, con las cuatro opciones
+/// en una sola fila centrada. Cada opción reserva el mismo espacio a ambos
+/// lados de la etiqueta: el izquierdo aloja el check y el derecho queda vacío,
+/// de modo que el texto permanece centrado y no se desplaza al cambiar de
+/// periodo. En anchos estrechos, los espacios y el padding se reducen
+/// proporcionalmente para evitar desbordes sin scroll horizontal.
 class _FinancePeriodSelector extends StatelessWidget {
   const _FinancePeriodSelector({
     required this.selected,
@@ -242,59 +263,125 @@ class _FinancePeriodSelector extends StatelessWidget {
     (FinancePeriod.range, 'Rango'),
   ];
 
-  Widget _button(BuildContext context, int index) {
-    final option = _options[index];
-    return _FinancePeriodButton(
-      period: option.$1,
-      label: option.$2,
-      selected: selected == option.$1,
-      onTap: () => onSelected(option.$1),
-    );
-  }
+  static const double _maxSlot = 18;
+  static const double _maxGap = AppSpacing.xs;
+  static const double _maxPadding = AppSpacing.xs;
+  static const double _dividerWidth = 1;
+  static const double _compactGutter = AppSpacing.sm;
 
-  Widget _row(BuildContext context, int start, {int count = 2}) {
-    final p = paletteFor(context);
-    final pill = BorderRadius.circular(AppRadius.pill);
-    return Container(
-      key: ValueKey('finance-period-row-$start'),
-      height: 40,
-      clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(color: p.surface, borderRadius: pill),
-      foregroundDecoration: BoxDecoration(
-        borderRadius: pill,
-        border: Border.all(color: p.border),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = start; i < start + count; i++) ...[
-            if (i > start)
-              VerticalDivider(width: 1, thickness: 1, color: p.border),
-            Expanded(child: _button(context, i)),
-          ],
-        ],
-      ),
-    );
+  static double _measureLabel(
+    String label,
+    TextStyle? style,
+    TextDirection direction,
+    TextScaler textScaler,
+  ) {
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: style),
+      maxLines: 1,
+      textDirection: direction,
+      textScaler: textScaler,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
   }
 
   @override
   Widget build(BuildContext context) {
+    final p = paletteFor(context);
+    final pill = BorderRadius.circular(AppRadius.pill);
+    final labelStyle = Theme.of(
+      context,
+    ).textTheme.labelLarge?.copyWith(color: p.text);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textDirection = Directionality.of(context);
+    final labelWidths = [
+      for (final (_, label) in _options)
+        _measureLabel(label, labelStyle, textDirection, textScaler),
+    ];
+
     return LayoutBuilder(
-      key: const ValueKey('finance-period-selector'),
       builder: (context, constraints) {
-        if (constraints.maxWidth < 480) {
-          return Column(
-            children: [
-              _row(context, 0),
-              const SizedBox(height: AppSpacing.sm),
-              _row(context, 2),
-            ],
-          );
-        }
-        return _row(context, 0, count: _options.length);
+        final available = constraints.maxWidth;
+        final rawTarget = available - _compactGutter * 2;
+        final targetWidth = available.isFinite
+            ? (rawTarget < 0 ? 0.0 : rawTarget)
+            : double.infinity;
+        final dividersWidth = (_options.length - 1) * _dividerWidth;
+        final labelsWidth = labelWidths.fold<double>(
+          0,
+          (total, width) => total + width,
+        );
+        final maxSide = _maxSlot + _maxGap + _maxPadding;
+        final rawSide = targetWidth.isFinite
+            ? (targetWidth - dividersWidth - labelsWidth) /
+                  (_options.length * 2)
+            : maxSide;
+        final sideBudget = rawSide < 0
+            ? 0.0
+            : (rawSide > maxSide ? maxSide : rawSide);
+        final scale = sideBudget / maxSide;
+        final metrics = _PeriodOptionMetrics(
+          slot: _maxSlot * scale,
+          gap: _maxGap * scale,
+          padding: _maxPadding * scale,
+        );
+
+        return Center(
+          child: Container(
+            key: const ValueKey('finance-period-selector'),
+            height: 40,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(color: p.surface, borderRadius: pill),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: pill,
+              border: Border.all(color: p.border),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < _options.length; i++) ...[
+                  if (i > 0)
+                    VerticalDivider(
+                      width: _dividerWidth,
+                      thickness: 1,
+                      color: p.border,
+                    ),
+                  Flexible(
+                    fit: FlexFit.loose,
+                    flex: ((labelWidths[i] + sideBudget * 2) * 100)
+                        .round()
+                        .clamp(1, 1 << 30)
+                        .toInt(),
+                    child: _FinancePeriodButton(
+                      period: _options[i].$1,
+                      label: _options[i].$2,
+                      selected: selected == _options[i].$1,
+                      onTap: () => onSelected(_options[i].$1),
+                      metrics: metrics,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
       },
     );
   }
+}
+
+class _PeriodOptionMetrics {
+  const _PeriodOptionMetrics({
+    required this.slot,
+    required this.gap,
+    required this.padding,
+  });
+
+  final double slot;
+  final double gap;
+  final double padding;
 }
 
 class _FinancePeriodButton extends StatelessWidget {
@@ -303,12 +390,14 @@ class _FinancePeriodButton extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    required this.metrics,
   });
 
   final FinancePeriod period;
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final _PeriodOptionMetrics metrics;
 
   @override
   Widget build(BuildContext context) {
@@ -333,27 +422,28 @@ class _FinancePeriodButton extends StatelessWidget {
             highlightColor: Colors.transparent,
             splashFactory: NoSplash.splashFactory,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
+              padding: EdgeInsets.symmetric(horizontal: metrics.padding),
               child: Center(
+                widthFactor: 1,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     SizedBox(
                       key: ValueKey('finance-period-check-slot-${period.name}'),
-                      width: 18,
-                      height: 18,
+                      width: metrics.slot,
+                      height: metrics.slot,
                       child: selected
                           ? Icon(
                               Icons.check,
                               key: ValueKey(
                                 'finance-period-check-${period.name}',
                               ),
-                              size: 18,
+                              size: metrics.slot,
                               color: p.text,
                             )
                           : null,
                     ),
-                    const SizedBox(width: 6),
+                    SizedBox(width: metrics.gap),
                     Flexible(
                       child: Text(
                         label,
@@ -364,6 +454,14 @@ class _FinancePeriodButton extends StatelessWidget {
                           context,
                         ).textTheme.labelLarge?.copyWith(color: p.text),
                       ),
+                    ),
+                    SizedBox(width: metrics.gap),
+                    SizedBox(
+                      key: ValueKey(
+                        'finance-period-trailing-slot-${period.name}',
+                      ),
+                      width: metrics.slot,
+                      height: metrics.slot,
                     ),
                   ],
                 ),

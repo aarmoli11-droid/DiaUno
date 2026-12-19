@@ -178,14 +178,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               : null,
         ),
         const SizedBox(height: AppSpacing.lg),
-        TextFormField(
+        _PasswordField(
           controller: _password,
-          obscureText: true,
+          label: 'Contraseña',
+          prefixIcon: Icons.lock_outline,
           autofillHints: const [AutofillHints.password],
-          decoration: const InputDecoration(
-            labelText: 'Contraseña',
-            prefixIcon: Icon(Icons.lock_outline),
-          ),
           validator: (v) =>
               v == null || v.length < 6 ? 'Mínimo 6 caracteres' : null,
         ),
@@ -285,11 +282,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
               : null,
         ),
         const SizedBox(height: AppSpacing.lg),
-        TextFormField(
+        _PasswordField(
           controller: _password,
-          obscureText: true,
+          label: 'Contraseña',
           autofillHints: const [AutofillHints.newPassword],
-          decoration: const InputDecoration(labelText: 'Contraseña'),
           validator: (v) =>
               v == null || v.length < 6 ? 'Mínimo 6 caracteres' : null,
         ),
@@ -425,25 +421,19 @@ class _NewPasswordScreenState extends ConsumerState<NewPasswordScreen> {
       loading: ref.watch(authActionsProvider),
       onSubmit: _submit,
       fields: [
-        TextFormField(
+        _PasswordField(
           controller: _password,
-          obscureText: true,
+          label: 'Nueva contraseña',
+          prefixIcon: Icons.lock_outline,
           autofillHints: const [AutofillHints.newPassword],
-          decoration: const InputDecoration(
-            labelText: 'Nueva contraseña',
-            prefixIcon: Icon(Icons.lock_outline),
-          ),
           validator: (v) =>
               v == null || v.length < 6 ? 'Mínimo 6 caracteres' : null,
         ),
         const SizedBox(height: AppSpacing.lg),
-        TextFormField(
+        _PasswordField(
           controller: _confirm,
-          obscureText: true,
-          decoration: const InputDecoration(
-            labelText: 'Repite la contraseña',
-            prefixIcon: Icon(Icons.lock_reset_outlined),
-          ),
+          label: 'Repite la contraseña',
+          prefixIcon: Icons.lock_reset_outlined,
           validator: (v) =>
               v != _password.text ? 'Las contraseñas no coinciden' : null,
         ),
@@ -557,6 +547,59 @@ class AuthFormScaffold extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Campo de contraseña con control propio para mostrarla u ocultarla.
+///
+/// Mantiene el `TextFormField` original (controlador, validación, autofill y
+/// tipo de entrada) y añade el botón de visibilidad como `suffixIcon`. Cada
+/// instancia administra su estado de forma independiente.
+class _PasswordField extends StatefulWidget {
+  const _PasswordField({
+    required this.controller,
+    required this.label,
+    required this.validator,
+    this.prefixIcon,
+    this.autofillHints,
+  });
+
+  final TextEditingController controller;
+  final String label;
+  final FormFieldValidator<String> validator;
+  final IconData? prefixIcon;
+  final Iterable<String>? autofillHints;
+
+  @override
+  State<_PasswordField> createState() => _PasswordFieldState();
+}
+
+class _PasswordFieldState extends State<_PasswordField> {
+  bool _obscure = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final visibilityLabel = _obscure
+        ? 'Mostrar contraseña'
+        : 'Ocultar contraseña';
+    return TextFormField(
+      controller: widget.controller,
+      obscureText: _obscure,
+      autofillHints: widget.autofillHints,
+      decoration: InputDecoration(
+        labelText: widget.label,
+        prefixIcon: widget.prefixIcon == null ? null : Icon(widget.prefixIcon),
+        suffixIcon: IconButton(
+          tooltip: visibilityLabel,
+          onPressed: () => setState(() => _obscure = !_obscure),
+          icon: Icon(
+            _obscure ? Icons.visibility : Icons.visibility_off,
+            semanticLabel: visibilityLabel,
+          ),
+        ),
+      ),
+      validator: widget.validator,
     );
   }
 }
